@@ -401,7 +401,10 @@ use crate::util::{StableHasher, internal, path_args};
 use crate::{CARGO_ENV, GlobalContext};
 
 use super::custom_build::BuildDeps;
-use super::{BuildContext, BuildRunner, CompilerRef, FileFlavor, Job, Unit, UnitTargetData, Work};
+use super::{
+    BuildContext, BuildRunner, CompileMode, CompilerRef, FileFlavor, Job, Unit, UnitTargetData,
+    Work,
+};
 
 pub use self::dep_info::Checksum;
 // Modified for Wafer: share persisted fingerprints and actual compiler-specific input formats.
@@ -1563,10 +1566,7 @@ fn calculate_normal<T: UnitTargetData>(
         unit.pkg.manifest().lint_rustflags(),
     ));
     let mut config = StableHasher::new();
-    if matches!(
-        build_runner.bcx.target_data.compiler(),
-        CompilerRef::Sioxc(_)
-    ) {
+    if let CompilerRef::Sioxc(compiler) = build_runner.bcx.target_data.compiler() {
         let command = build_runner.compilation.compiler_process(
             unit,
             build_runner.is_primary_package(unit),
@@ -1585,6 +1585,9 @@ fn calculate_normal<T: UnitTargetData>(
         for name in names {
             name.hash(&mut config);
             command.get_env(name).hash(&mut config);
+        }
+        if unit.mode == CompileMode::Test {
+            compiler.linker_fingerprint(&command)?.hash(&mut config);
         }
     }
     if let Some(linker) = build_runner.compilation.target_linker(unit.kind) {

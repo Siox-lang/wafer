@@ -1057,3 +1057,43 @@ Completion estimate remains62% of Cargo-based Wafer integration. Cleanup does
 not enable CLI builds or finish portable libraries, external-input cache
 identity, remaining profiles/diagnostics/harness options or registry support.
 No compiler/LLVM/runtime changes, memory limit increases or push.
+
+## 2026-10-16 — Codex: compiler-owned native linker driver identity
+
+Own util/sioxc.rs, the native config-fingerprint branch and real compiler tests.
+Query the selected compiler for its actual linker driver using the same unit
+environment/cwd; hash the reported absolute file's bytes for native test work.
+Do not invent a Clang name/path in Wafer, require it for object/metadata queries,
+or enable CLI builds. This closes the driver-content hole, not child-linker,
+SDK/header/library or complete toolchain identity. Compiler query extension and
+shared driver selection live only in the existing owned query worktree; no
+LLVM/IR/runtime semantics edits. Keep compiler WIP uncommitted while the five
+actual corpus regressions still fail after accepted-main refresh08e5191.
+
+Compiler focused1542806 passed19 query/sidecar tests, frontend check and strict
+all-target/all-feature Clippy. Final1554802 adds the Make opt-in and path-edge
+cases:20 selected tests pass in each default/bitpack mode, including actual
+selected-driver linking/VCD, atomic failures for absent drivers, newline and
+non-UTF8 paths, and object filename/target queries without PATH. Compiler
+frontend check/strict Clippy, all-target/all-feature strict Clippy, fmt and AST
+pass; terminal exited/success/0, peak610627584. No compiler commit or full-corpus
+pass is claimed. Restored the default actual compiler after bitpack acceptance.
+
+Fork siox-job-3000-1792153685553783344-1546088.service completed
+exited/success/0, peak1495715840. All216 selected Rust tests pass
+(184 library plus32 integrations), including actual Sioxc and Rust acceptance.
+The new linker regression copies the actual reported driver and modifies a
+trailing ELF byte, preserving size, mtime and version output. Shared public
+compile correctly changes from fresh to dirty in the same artifact slot, then
+skips an unchanged job; every emitted simulator runs and writes valid VCD.
+Formatting/strict relevant-target Clippy pass. Updated AST7063/18089. No
+dependencies, fake tools, Rust behavior changes or extra object-only queries.
+Only documentation/evidence follows this accepted executable state.
+
+Completion estimate63% of Cargo-based Wafer integration. Driver bytes now
+participate in per-test config fingerprints through the compiler-owned query;
+they are not claimed as a complete compiler/library ABI or native cache key.
+Child-linker/SDK/header/library inputs, portable compiled libraries/imports/
+linking, wider profiles/diagnostics/harness options and registry support remain.
+CLI builds remain gated. Compiler source stays local until its full house gate
+is green. No push or increase in memory/resource limits.

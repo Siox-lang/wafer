@@ -56,7 +56,7 @@ impl Sioxc {
 
     /// Include executable bytes: embedded core/runtime and ABI features can share a version.
     pub fn fingerprint(&self) -> u64 {
-        // shortcut: external tools/libraries are not included; track them before claiming full toolchain identity.
+        // Compiler-only identity; native linker-driver bytes are tracked per test unit.
         hash_u64((
             "sioxc",
             self.executable_hash,
@@ -71,6 +71,20 @@ impl Sioxc {
         command.cwd(gctx.cwd());
         apply_env_config(gctx, &mut command)?;
         Ok(command)
+    }
+
+    /// Ask this compiler which driver the unit will use; never guess its tool name.
+    pub(crate) fn linker_fingerprint(&self, template: &ProcessBuilder) -> CargoResult<u64> {
+        let mut command = template.clone();
+        command.program(&self.path).arg("--print=linker");
+        let reported = output(&command).context("failed to query Sioxc native linker driver")?;
+        let path = Path::new(single_line(&reported, "native linker driver")?);
+        anyhow::ensure!(
+            path.is_absolute() && path.is_file(),
+            "Sioxc returned a native linker driver that is not an absolute regular file: {path:?}"
+        );
+        let contents = Sha256::new().update_path(path)?.finish();
+        Ok(hash_u64((path, contents)))
     }
 
     /// Ask the compiler for its filename without reading or compiling the input.

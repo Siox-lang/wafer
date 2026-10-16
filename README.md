@@ -87,8 +87,16 @@ core/runtime or ABI-feature changes do not hide behind an unchanged release.
 Fingerprints also track the compiler command's effective configured environment,
 PATH, platform loader search path and working directory. Reordering configuration
 or changing a value overridden by a built-in package variable does not rebuild;
-changing an effective configured value or search path does. External tool/library
-contents and remaining compiler-owned execution inputs still need integration
+changing an effective configured value or search path does. Native test-unit
+fingerprints also query Sioxc's selected linker driver using the unit's effective
+environment/cwd and hash its absolute path and file bytes. Actual native
+acceptance changes a real driver without changing its size, mtime or version
+output, verifies a rebuild in the same cache slot, then fresh skips. Wafer does
+not guess a driver name or query it for object-only work. This needs the
+compiler-owned `--print=linker` extension; older interfaces fail explicitly for
+native test compilation rather than silently omitting the input.
+Child tools, SDK/header/system-library contents and remaining compiler-owned
+execution inputs still need integration
 before this can be treated as a complete native build-cache identity.
 Dependency filtering uses the execution host and its matching cfg facts, not
 LLVM's potentially different native design triple. This requires the new
@@ -214,20 +222,22 @@ The aggregate-output acceptance in that group also requires actual GNU Make.
 
 Adapter validation: 26 executable CLI/Git/metadata/planning/help tests, four source-tracking
 regressions covering both tools, two actual Sioxc toolchain integration
-tests and 183 library tests (including 143 upstream Cargo tests and the explicitly
+tests and 184 library tests (including 143 upstream Cargo tests and the explicitly
 enabled native compiler-selection, shared-planning, process-setup, artifact, runner,
 fingerprint, scheduling, work-preparation, environment, aggregate-output and public
-workspace/test API tests) pass, along with
+workspace/test API and linker-driver input tests) pass, along with
 formatting and strict relevant-target Clippy. Metadata/unit graphs and features match Cargo, Git pins
 are retained, and the reference Cargo binary still builds/runs a native path
 dependency project, its build script, unit test, doctest and timing report. API-level native
 compilation is exercised; this is not complete Cargo-compatible Siox project-build
 support or an enabled build command. The full
 upstream Cargo integration suite is not yet validated. The
-local compiler query branch passed its Rust/native/query tests but its full
-default and bitpack corpora each have five failures despite its864 default and843
-bitpack Rust tests passing; it remains uncommitted
-under the compiler house gate.
+local compiler query branch last passed864 default/843 bitpack Rust tests on
+its a01f024 base but both actual corpora were241/246. After refreshing to08e5191,
+all five original local regressions still failed in both modes. The driver
+extension separately passes focused query/sidecar/native/Make tests in both
+modes and strict Clippy, not a new full-corpus gate. Compiler changes remain
+uncommitted under the user's full-green requirement.
 
 Preserve upstream LICENSE-MIT/LICENSE-APACHE and applicable third-party notices.
 Cargo dependencies include MPL components; actual binary notice/source

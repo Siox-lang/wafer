@@ -594,6 +594,118 @@ fn public_workspace_test_pipeline_batches_filters_runs_and_preserves_native_fail
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC, WAFER_TEST_STD and its native linker driver"]
+fn native_test_freshness_tracks_reported_linker_bytes_with_unchanged_size_mtime_and_version() {
+    use std::io::{Seek, SeekFrom, Write};
+    use std::process::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut context = fixture(root, &[]);
+    fs::write(
+        root.join("Wafer.toml"),
+        "[package]\nname='device'\nversion='1.0.0'\n[lib]\nname='chip'\npath='rtl/chip.siox'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("rtl/chip.siox"),
+        "module chip; #[test] entity Smoke {} impl Smoke { process { assert!(1 + 1 == 2); } }\n",
+    )
+    .unwrap();
+    let query = Command::new(tool("WAFER_TEST_SIOXC"))
+        .arg("--print=linker")
+        .output()
+        .unwrap();
+    assert!(query.status.success(), "{query:?}");
+    let actual = String::from_utf8(query.stdout).unwrap();
+    fs::create_dir(root.join("tools")).unwrap();
+    let driver = root.join("tools/clang");
+    fs::copy(actual.trim_end(), &driver).unwrap();
+    // ELF permits a trailing marker; both revisions remain the real driver.
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&driver)
+        .unwrap()
+        .write_all(b"wafer-linker-a")
+        .unwrap();
+    let metadata = fs::metadata(&driver).unwrap();
+    let version = Command::new(&driver).arg("--version").output().unwrap();
+    assert!(version.status.success());
+    let path = std::env::join_paths(
+        std::iter::once(root.join("tools")).chain(std::env::split_paths(&tool("PATH"))),
+    )
+    .unwrap()
+    .into_string()
+    .unwrap();
+    fs::create_dir(root.join(".wafer")).unwrap();
+    fs::write(
+        root.join(".wafer/config.toml"),
+        format!(
+            "[env]\nPATH={{value={},force=true}}\n",
+            toml::Value::String(path)
+        ),
+    )
+    .unwrap();
+    context.set_env(
+        [
+            ("SIOXC".into(), tool("WAFER_TEST_SIOXC")),
+            (
+                "WAFER_ENCODED_SIOXCFLAGS".into(),
+                format!("--std\u{1f}{}\u{1f}-Awarnings", tool("WAFER_TEST_STD")),
+            ),
+            ("RUSTC".into(), "must-not-run-rustc".into()),
+        ]
+        .into(),
+    );
+    let ws = crate::core::Workspace::new(&root.join("Wafer.toml"), &context).unwrap();
+    let mut options = CompileOptions::new(&context, UserIntent::Test).unwrap();
+    options.build_config.jobs = 1;
+    let recorded = Arc::new(NativeExecutor::default());
+    let executor: Arc<dyn Executor> = recorded.clone();
+    let mut output = None;
+    for (index, expected) in [1, 1, 2, 2].into_iter().enumerate() {
+        if index == 2 {
+            let mut file = fs::OpenOptions::new().write(true).open(&driver).unwrap();
+            file.seek(SeekFrom::End(-1)).unwrap();
+            file.write_all(b"b").unwrap();
+            drop(file);
+            filetime::set_file_mtime(
+                &driver,
+                filetime::FileTime::from_last_modification_time(&metadata),
+            )
+            .unwrap();
+            let changed = fs::metadata(&driver).unwrap();
+            assert_eq!(changed.len(), metadata.len());
+            assert_eq!(changed.modified().unwrap(), metadata.modified().unwrap());
+            let changed = Command::new(&driver).arg("--version").output().unwrap();
+            assert!(changed.status.success());
+            assert_eq!(changed.stdout, version.stdout);
+        }
+        let built = crate::ops::compile_with_exec(&ws, &options, &executor).unwrap();
+        assert_eq!(recorded.invocations.lock().unwrap().len(), expected);
+        let test = &built.tests[0];
+        if let Some(previous) = output.replace(test.path.clone()) {
+            assert_eq!(
+                previous, test.path,
+                "driver changes invalidate the existing cache slot"
+            );
+        }
+        built
+            .target_process(&test.path, test.unit.kind, &test.unit.pkg, None)
+            .unwrap()
+            .arg("-o")
+            .arg(root.join("smoke.vcd"))
+            .exec()
+            .unwrap();
+        assert!(
+            fs::read_to_string(root.join("smoke.vcd"))
+                .unwrap()
+                .contains("$enddefinitions $end")
+        );
+    }
+}
+
 #[test]
 #[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
 fn public_workspace_compile_rejects_unmapped_native_warning_policy_before_layouts() {
