@@ -1016,3 +1016,44 @@ cache identity, portable compiled libraries/import/linking, remaining profiles/
 structured diagnostics/harness options, registry/publishing and platform
 acceptance remain unfinished. Compiler/corpus WIP keeps its separate full green
 gate. No dependencies, compiler/LLVM/runtime edits or push; preserve main.
+
+## 2026-10-16 07:40 UTC — Codex: upstream fork cleanup
+
+Own removal of unused Rust-org publishing/triage/release tooling, benchmark
+capture crates/snapshots and duplicated Cargo books. Preserve Cargo's reference
+executable, production crates, regression suites, licensing and embedded help
+manuals/generator. Update workspace membership/lockfile, generator outputs,
+local references, contribution docs and CI together; use pinned Rust1.90 and
+make compiler-dependent acceptance distinct from self-contained CI checks.
+No compiler/LLVM/runtime edits or pushing. Run the fork gate plus retained
+manual-generation regression checks before committing. Feature estimate stays
+62%: repository cleanup does not complete native libraries/cache contracts.
+
+Cleanup removed181 tracked files, six maintenance/benchmark workspace packages
+and four unused workspace dependency declarations. Cargo pruned33 lock entries
+without adding/changing any retained package identities. Kept every production/
+reference crate and regression suite, embedded text/troff manuals, generator,
+workspace fixture exclusion and all applicable license notices. The generator
+no longer emits the deleted book's Markdown command copies. Replaced Rust-org
+release/triage/docs/benchmark workflows with pinned fork checks; retained the
+dependency security audit on active fork branches. No new dependencies.
+
+Initial guarded1488474 exited75 because live peer1459047 held the verification
+lock; did not interrupt or bypass it. After peer terminal/missing and its
+CI_EXIT=0, guarded1515800 pruned the lock offline and stopped on rustfmt's
+expected array compaction. Applied formatting in the next guarded run.
+Final siox-job-3000-1792152796206312871-1516459.service completed
+exited/success/0, peak1612660736 bytes. All215 selected adapter tests pass
+(183 library plus32 integrations), including actual Sioxc/Rust acceptance
+and all35 retained subcommand manuals without a viewer. Seven mdman tests and
+unchanged manual regeneration pass. Formatting and strict Clippy pass for the
+adapter and retained mdman/xtask-build-man targets. Updated AST7061/18077
+after intentional book deletion; AST-only, no semantic extraction/API calls.
+Both remaining workflow files parse as YAML; shell syntax and git diff checks
+pass. No claim of a GitHub Actions run, full upstream suite or cross-platform
+acceptance. Only documentation/evidence follows this accepted executable state.
+
+Completion estimate remains62% of Cargo-based Wafer integration. Cleanup does
+not enable CLI builds or finish portable libraries, external-input cache
+identity, remaining profiles/diagnostics/harness options or registry support.
+No compiler/LLVM/runtime changes, memory limit increases or push.

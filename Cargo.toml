@@ -1,15 +1,11 @@
 [workspace]
-# Modified for Wafer: retain the Rust build workspace and add a separate CLI.
+# Modified for Wafer: retain shared/reference crates, not upstream maintenance tools.
 resolver = "2"
 members = [
   "crates/*",
   "credential/*",
-  "benches/benchsuite",
-  "benches/capture",
 ]
-exclude = [
-  "target/", # exclude bench testing
-]
+exclude = ["target/"] # Standalone reference-test fixtures are not workspace members.
 
 [workspace.package]
 rust-version = "1.86"  # MSRV:3
@@ -36,13 +32,11 @@ cargo-test-macro = { version = "0.4.4", path = "crates/cargo-test-macro" }
 cargo-test-support = { version = "0.8.0", path = "crates/cargo-test-support" }
 cargo-util = { version = "0.2.22", path = "crates/cargo-util" }
 cargo-util-schemas = { version = "0.10.0", path = "crates/cargo-util-schemas" }
-cargo_metadata = "0.20.0"
 clap = "4.5.40"
 clap_complete = { version = "4.5.54", features = ["unstable-dynamic"] }
 color-print = "0.3.7"
 core-foundation = { version = "0.10.1", features = ["mac_os_10_7_support"] }
 crates-io = { version = "0.40.12", path = "crates/crates-io" }
-criterion = { version = "0.6.0", features = ["html_reports"] }
 curl = "0.4.48"
 curl-sys = "0.4.82"
 filetime = "0.2.25"
@@ -72,12 +66,10 @@ memchr = "2.7.5"
 miow = "0.6.0"
 opener = "0.8.2"
 openssl = "0.10.73"
-openssl-sys = "0.9.109"
 os_info = { version = "3.12.0", default-features = false }
 pasetors = { version = "0.7.6", features = ["v3", "paserk", "std", "serde"] }
 pathdiff = "0.2.3"
 percent-encoding = "2.3.1"
-pkg-config = "0.3.32"
 proptest = "1.7.0"
 pulldown-cmark = { version = "0.13.0", default-features = false, features = ["html"] }
 rand = "0.9.1"

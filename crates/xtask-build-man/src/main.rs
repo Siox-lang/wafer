@@ -10,6 +10,8 @@
 //!         For more, read their doc comments.
 //! ```
 
+// Modified for Wafer: retain embedded help generation without building Cargo books.
+
 #![allow(clippy::print_stderr)]
 
 use std::fs;
@@ -41,9 +43,8 @@ fn build_mdman() -> io::Result<()> {
 /// These also are handlebars templates, see crates/mdman/README.md for details.
 ///
 /// The generated man pages are placed in the src/etc/man/ directory. The pages
-/// are also expanded into markdown (after being expanded by handlebars) and
-/// saved in the src/doc/src/commands/ directory. These are included in the
-/// Cargo book, which is converted to HTML by mdbook.
+/// are also expanded into plain text in src/doc/man/generated_txt/ for embedded
+/// help on platforms without a man viewer.
 fn build_cargo() -> io::Result<()> {
     // Find all `src/doc/man/cargo*.md`
     let src_paths = {
@@ -58,11 +59,7 @@ fn build_cargo() -> io::Result<()> {
         }
         src_paths
     };
-    let outs = [
-        ("md", "src/doc/src/commands"),
-        ("txt", "src/doc/man/generated_txt"),
-        ("man", "src/etc/man"),
-    ];
+    let outs = [("txt", "src/doc/man/generated_txt"), ("man", "src/etc/man")];
     let args = [
         "--url",
         "https://doc.rust-lang.org/cargo/commands/",

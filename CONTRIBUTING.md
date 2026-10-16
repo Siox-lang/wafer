@@ -1,19 +1,24 @@
-# Contributing to Cargo
+# Contributing to Wafer
 
-Contributing documentation has moved to the **[Cargo Contributor Guide]**.
+Modified for Wafer: this isolated fork adapts Cargo for Siox.
+Read [HOUSERULES.md](HOUSERULES.md),
+[README.md](README.md), [TODO.md](TODO.md) and the latest [chat.md](chat.md)
+before changing it. Log ownership before shared edits; preserve other work.
 
-[Cargo Contributor Guide]: https://rust-lang.github.io/cargo/contrib/
+Reuse the existing resolver, configuration, planner and build queue. Keep the
+Cargo executable as a regression reference; Sioxc owns all language processing.
+The Rust build manifest is Cargo.toml; Siox projects use Wafer.toml.
 
-## Before hacking on Cargo
+Use Rust 1.90.0. Run formatting, selected Cargo/Wafer tests and strict Clippy
+before committing; actual compiler changes also require native acceptance.
+Launch heavy local checks through ../siox/scripts/guarded-run.sh and inspect
+the terminal service result. README.md lists the compiler acceptance inputs.
+CI runs self-contained checks and the real Rust reference build, not the
+unreleased Sioxc acceptance gate or the full upstream integration suite.
 
-We encourage people to discuss their design before hacking on code. Typically,
-you [file an issue] or start a thread on the [internals forum] before submitting
-a pull request.
+Preserve upstream licenses/notices, mark modified upstream files, and include
+a scoped Completion estimate in each commit. Push only when requested.
 
-Please read [the process] of how features and bugs are managed in Cargo.
-**Only issues that have been explicitly marked as [accepted] will be reviewed.**
-
-[internals forum]: https://internals.rust-lang.org/c/tools-and-infrastructure/cargo
-[file an issue]: https://github.com/rust-lang/cargo/issues
-[the process]: https://doc.crates.io/contrib/process/index.html
-[accepted]: https://github.com/rust-lang/cargo/issues?q=is%3Aissue+is%3Aopen+label%3AS-accepted
+For upstream design background, use the [Cargo Contributor Guide](https://rust-lang.github.io/cargo/contrib/).
+Report fork issues to [Siox-lang/wafer](https://github.com/Siox-lang/wafer/issues),
+not the Rust Cargo project.

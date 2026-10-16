@@ -1,6 +1,9 @@
 # Cargo-based Wafer adaptation
 
 - [x] Bootstrap the isolated fork and a Wafer executable; preserve upstream Cargo.
+- [x] Remove upstream-only release/triage/publishing tools, benchmark captures and
+  duplicate books; retain shared crates, reference tests and embedded help.
+  Replace Rust-org CI with pinned fork checks; native acceptance remains explicit.
 - [x] Discover Wafer.toml, workspace members and inherited metadata using Cargo code.
 - [x] Infer Siox library/test/binary/example/benchmark paths using Cargo's discovery.
 - [x] Isolate Wafer home/project config and typed configuration environment keys.
@@ -63,10 +66,15 @@
 This is a new integration effort, not the earlier standalone Wafer's60% estimate.
 Copying upstream functionality does not prove it works with Siox.
 
-Verified adapter: 25 executable CLI/Git/metadata/planning tests, four source-tracking
+Verified adapter: 26 executable CLI/Git/metadata/planning/help tests, four source-tracking
 regressions for both tools, two actual Sioxc toolchain integrations,
 183 library tests (143 upstream, native selection/planning/dep-info/process/artifacts/runner/fingerprints/scheduling/work/environment/aggregate output/public workspace and test API explicitly enabled), formatting
 and strict relevant-target Clippy, including a real Cargo reference native build.
 Native compilation is exercised through the shared API; CLI builds and compiled
 dependency libraries remain unsupported, not silently delegated to Rust. Compiler query
 changes remain local until its separate full corpus gate is green.
+
+Cleanup acceptance: 215 selected adapter tests plus seven mdman tests pass;
+manual regeneration is unchanged and strict Clippy includes both retained
+manual-tool crates. CI runs the self-contained subset plus the real Rust
+reference test; Sioxc acceptance remains an explicit separate local gate.

@@ -1,9 +1,9 @@
 #!/bin/bash
-# This script validates that there aren't any changes to the man pages.
+# Modified for Wafer: validate retained embedded manuals, not the removed books.
 
 set -e
 
-cargo_man="src/doc"
+cargo_man="src/doc/man src/etc/man"
 mdman_man="crates/mdman/doc"
 
 changes=$(git status --porcelain -- $cargo_man $mdman_man)

@@ -1,3 +1,4 @@
+# Modified for Wafer: retain dependency audits on the fork's active branches.
 name: Security audit
 
 permissions:
@@ -10,7 +11,8 @@ on:
       - '**/Cargo.lock'
   push:
     branches:
-    - master
+    - main
+    - feat/siox-adapter
 
 jobs:
   cargo_deny:

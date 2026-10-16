@@ -1,12 +1,13 @@
-_Thanks for the pull request 🎉!_
-_Please read the contribution guide: <https://doc.crates.io/contrib/>._
+<!-- Modified for Wafer; see CONTRIBUTING.md and HOUSERULES.md. -->
 
-### What does this PR try to resolve?
+### Change
 
-_Explain the motivation behind this change._
-_A clear overview along with an in-depth explanation are helpful._
+Explain the problem and the scoped fix.
 
-### How to test and review this PR?
+### Verification
 
-_Demonstrate how you test this change and guide reviewers through your PR._
-_With a smooth review process, a pull request usually gets reviewed quicker._
+List commands and actual results, including native acceptance when applicable.
+
+### Completion estimate
+
+Estimate progress toward the active task and name the remaining gaps.

@@ -1,4 +1,5 @@
 //! Interact with the [`TestRegistry`]
+//! Modified for Wafer: use the published upstream registry reference.
 //!
 //! # Example
 //!
@@ -1291,7 +1292,7 @@ impl Package {
     ///
     /// The name of the alternative registry is called "alternative".
     ///
-    /// See `src/doc/src/reference/registries.md` for more details on
+    /// See <https://doc.rust-lang.org/cargo/reference/registries.html> for more details on
     /// alternative registries. See `alt_registry.rs` for the tests that use
     /// this.
     ///

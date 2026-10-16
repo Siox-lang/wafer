@@ -212,7 +212,7 @@ Shared compile-entry/flag/output acceptance uses them too:
 `cargo test -p cargo --lib compiler::sioxc::tests -- --include-ignored`.
 The aggregate-output acceptance in that group also requires actual GNU Make.
 
-Adapter validation: 25 executable CLI/Git/metadata/planning tests, four source-tracking
+Adapter validation: 26 executable CLI/Git/metadata/planning/help tests, four source-tracking
 regressions covering both tools, two actual Sioxc toolchain integration
 tests and 183 library tests (including 143 upstream Cargo tests and the explicitly
 enabled native compiler-selection, shared-planning, process-setup, artifact, runner,
@@ -233,134 +233,48 @@ Preserve upstream LICENSE-MIT/LICENSE-APACHE and applicable third-party notices.
 Cargo dependencies include MPL components; actual binary notice/source
 obligations need a distribution audit. No upstream endorsement is implied.
 
-## Upstream Cargo documentation
+## Repository layout and build
 
-# Cargo
+The fork retains Cargo's shared/reference implementation and regression suites
+in src/, crates/, credential/ and tests/. The Rust-org release/publishing bots,
+triage setup, benchmark capture crates/snapshots and duplicated website/books
+are removed (181 tracked files and six workspace packages). Cargo.lock drops
+33 unused package entries without adding/upgrading retained package identities.
+Embedded reference help manuals and their generator remain under
+src/doc/man/, src/etc/man/, crates/mdman/ and crates/xtask-build-man/.
+The public [Cargo Book](https://doc.rust-lang.org/cargo/) and
+[Contributor Guide](https://rust-lang.github.io/cargo/contrib/) remain available
+upstream; they do not describe Wafer support.
 
-Cargo downloads your Rust project’s dependencies and compiles your project.
+Build the fork with Rust 1.90.0, a C toolchain, Git and the native library
+development prerequisites for curl/OpenSSL. On Unix, pkg-config locates system
+libraries; vendored-openssl is available when system OpenSSL is not used.
+From this checkout:
 
-**To start using Cargo**, learn more at [The Cargo Book].
-
-**To start developing Cargo itself**, read the [Cargo Contributor Guide].
-
-[The Cargo Book]: https://doc.rust-lang.org/cargo/
-[Cargo Contributor Guide]: https://rust-lang.github.io/cargo/contrib/
-
-> The Cargo binary distributed through with Rust is maintained by the Cargo
-> team for use by the wider ecosystem.
-> For all other uses of this crate (as a binary or library) this is maintained
-> by the Cargo team, primarily for use by Cargo and not intended for external
-> use (except as a transitive dependency). This crate may make major changes to
-> its APIs.
-
-## Code Status
-
-[![CI](https://github.com/rust-lang/cargo/actions/workflows/main.yml/badge.svg?branch=auto-cargo)](https://github.com/rust-lang/cargo/actions/workflows/main.yml)
-
-Code documentation: <https://doc.rust-lang.org/nightly/nightly-rustc/cargo/>
-
-## Compiling from Source
-
-### Requirements
-
-Cargo requires the following tools and packages to build:
-
-* `cargo` and `rustc`
-* A C compiler [for your platform](https://github.com/rust-lang/cc-rs#compile-time-requirements)
-* `git` (to clone this repository)
-
-**Other requirements:**
-
-The following are optional based on your platform and needs.
-
-* `pkg-config` — This is used to help locate system packages, such as `libssl` headers/libraries. This may not be required in all cases, such as using vendored OpenSSL, or on Windows.
-* OpenSSL — Only needed on Unix-like systems and only if the `vendored-openssl` Cargo feature is not used.
-
-  This requires the development headers, which can be obtained from the `libssl-dev` package on Ubuntu or `openssl-devel` with apk or yum or the `openssl` package from Homebrew on macOS.
-
-  If using the `vendored-openssl` Cargo feature, then a static copy of OpenSSL will be built from source instead of using the system OpenSSL.
-  This may require additional tools such as `perl` and `make`.
-
-  On macOS, common installation directories from Homebrew, MacPorts, or pkgsrc will be checked. Otherwise it will fall back to `pkg-config`.
-
-  On Windows, the system-provided Schannel will be used instead.
-
-  LibreSSL is also supported.
-
-**Optional system libraries:**
-
-The build will automatically use vendored versions of the following libraries. However, if they are provided by the system and can be found with `pkg-config`, then the system libraries will be used instead:
-
-* [`libcurl`](https://curl.se/libcurl/) — Used for network transfers.
-* [`libgit2`](https://libgit2.org/) — Used for fetching git dependencies.
-* [`libssh2`](https://www.libssh2.org/) — Used for SSH access to git repositories.
-* [`libz`](https://zlib.net/) (AKA zlib) — Used by the above C libraries for data compression. (Rust code uses [`zlib-rs`](https://github.com/trifectatechfoundation/zlib-rs) instead.)
-
-It is recommended to use the vendored versions as they are the versions that are tested to work with Cargo.
-
-### Compiling
-
-First, you'll want to check out this repository
-
-```
-git clone https://github.com/rust-lang/cargo.git
-cd cargo
+```sh
+cargo +1.90.0 build --locked -p cargo --bin wafer
 ```
 
-With `cargo` already installed, you can simply run:
+The reference Cargo executable is built with `--bin cargo`. For heavy local
+work, run these commands through ../siox/scripts/guarded-run.sh as required by
+HOUSERULES.md. See CONTRIBUTING.md for the verification and commit rules.
+CI uses Rust1.90, selected self-contained Cargo/Wafer regressions, a real Rust
+reference build/test/doctest, strict Clippy and manual-generation checks. Native
+Sioxc acceptance is explicitly separate while its query interface is unreleased;
+ignored native tests are not counted as passing CI coverage.
+Cleanup acceptance also verifies every retained command's embedded plain-text
+help without a viewer, seven mdman regressions and unchanged regenerated manuals.
 
-```
-cargo build --release
-```
+## License and origin
 
-## Adding new subcommands to Cargo
-
-Cargo is designed to be extensible with new subcommands without having to modify
-Cargo itself. See [the Wiki page][third-party-subcommands] for more details and
-a list of known community-developed subcommands.
-
-[third-party-subcommands]: https://github.com/rust-lang/cargo/wiki/Third-party-cargo-subcommands
-
-
-## Releases
-
-Cargo releases coincide with Rust releases.
-High level release notes are available as part of [Rust's release notes][rel].
-Detailed release notes are available in the [changelog].
-
-[rel]: https://github.com/rust-lang/rust/blob/master/RELEASES.md
-[changelog]: https://doc.rust-lang.org/nightly/cargo/CHANGELOG.html
-
-## Reporting issues
-
-Found a bug? We'd love to know about it!
-
-Please report all issues on the GitHub [issue tracker][issues].
-
-[issues]: https://github.com/rust-lang/cargo/issues
-
-## Contributing
-
-See the **[Cargo Contributor Guide]** for a complete introduction
-to contributing to Cargo.
-
-## License
-
-Cargo is primarily distributed under the terms of both the MIT license
-and the Apache License (Version 2.0).
-
-See [LICENSE-APACHE](LICENSE-APACHE) and [LICENSE-MIT](LICENSE-MIT) for details.
-
-### Third party software
-
-This product includes software developed by the OpenSSL Project
-for use in the OpenSSL Toolkit (https://www.openssl.org/).
-
-In binary form, this product includes software that is licensed under the
-terms of the GNU General Public License, version 2, with a linking exception,
-which can be obtained from the [upstream repository][1].
-
-See [LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY) for details.
-
-[1]: https://github.com/libgit2/libgit2
+This is an independent modified fork of rust-lang/cargo at
+840b83a10fb0e039a83f4d70ad032892c287570a, not an official Cargo release.
+Upstream history remains in Git. Cargo is dual MIT/Apache-2.0 licensed; preserve
+[LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE) and
+[LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY).
+This product includes software developed by the OpenSSL Project for use in the
+OpenSSL Toolkit (https://www.openssl.org/). In binary form it includes software
+under GNU GPL version2 with a linking exception, available from
+[libgit2 upstream](https://github.com/libgit2/libgit2).
+Third-party binary distribution obligations still need the audit listed above.
 

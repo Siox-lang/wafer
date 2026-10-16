@@ -1,3 +1,4 @@
+//! Modified for Wafer: benchmark guidance points upstream after fixture cleanup.
 //! Support for tracking the last time files were used to assist with cleaning
 //! up those files if they haven't been used in a while.
 //!
@@ -89,7 +90,7 @@
 //! impact. Every build command needs to save updates which we try to avoid
 //! having a noticeable impact on build times. Systems like Windows,
 //! particularly with a magnetic hard disk, can experience a fairly large
-//! impact of cargo's overhead. Cargo's benchsuite has some benchmarks to help
+//! impact of cargo's overhead. Upstream Cargo's benchsuite has some benchmarks to help
 //! compare different environments, or changes to the code here. Please try to
 //! keep performance in mind if making any major changes.
 //!

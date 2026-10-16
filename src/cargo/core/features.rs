@@ -1,4 +1,5 @@
 //! Support for nightly features in Cargo itself.
+//! Modified for Wafer: link to upstream reference docs instead of a removed book.
 //!
 //! This file is the version of `feature_gate.rs` in upstream Rust for Cargo
 //! itself and is intended to be the avenue for which new features in Cargo are
@@ -36,7 +37,7 @@
 //! section for testing unstable features. Be sure to test the feature gate itself.
 //!
 //! After you have added your feature, be sure to update the unstable
-//! documentation at `src/doc/src/reference/unstable.md` to include a short
+//! upstream documentation at <https://doc.rust-lang.org/cargo/reference/unstable.html> to include a short
 //! description of how to use your new feature.
 //!
 //! And hopefully that's it!

@@ -41,6 +41,35 @@ fn success(output: Output) -> String {
 const WAFER: &str = env!("CARGO_BIN_EXE_wafer");
 const CARGO: &str = env!("CARGO_BIN_EXE_cargo");
 
+#[test]
+fn cargo_reference_keeps_embedded_help_without_a_book_or_man_viewer() {
+    let dir = tempfile::tempdir().unwrap();
+    let manuals = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/doc/man/generated_txt");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(manuals).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|value| value.to_str()) != Some("txt") {
+            continue;
+        }
+        let stem = path.file_stem().unwrap().to_str().unwrap();
+        let Some(subcommand) = stem.strip_prefix("cargo-") else {
+            continue;
+        };
+        let output = command(CARGO, dir.path(), &["help", subcommand])
+            .env("PATH", "")
+            .output()
+            .unwrap();
+        assert!(output.stderr.is_empty(), "{subcommand}: {output:?}");
+        assert_eq!(
+            success(output),
+            std::fs::read_to_string(&path).unwrap(),
+            "{subcommand}"
+        );
+        checked += 1;
+    }
+    assert!(checked > 0, "reference manuals must not silently disappear");
+}
+
 fn metadata(binary: &str, root: &Path) -> serde_json::Value {
     serde_json::from_str(&success(cli(
         binary,
