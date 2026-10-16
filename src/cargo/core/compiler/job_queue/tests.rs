@@ -276,6 +276,19 @@ fn native_failure_blocks_dependents_and_rust_only_diagnostic_servers_are_rejecte
         );
     }
     run(&bcx, 2, false, false).0.unwrap();
+    let executor: Arc<dyn super::super::Executor> = Arc::new(super::super::DefaultExecutor);
+    BuildRunner::new(&bcx).unwrap().compile(&executor).unwrap();
+    let aggregate = std::fs::read_to_string(root.join("target/debug/controller.d")).unwrap();
+    for package in ["", "left/", "right/"] {
+        assert!(
+            aggregate.contains(
+                root.join(format!("{package}src/lib.siox"))
+                    .to_str()
+                    .unwrap()
+            ),
+            "native aggregate omitted a transitive source"
+        );
+    }
     std::fs::write(root.join("left/src/lib.siox"), "invalid native source!").unwrap();
     let (result, activity, outputs) = run(&bcx, 2, true, false);
     assert!(result.is_err());

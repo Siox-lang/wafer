@@ -72,7 +72,11 @@ The executable is resolved against the query process's effective PATH and pinned
 to an absolute path before queries or native invocations. Artifact namespaces and
 persisted fingerprints include a streamed SHA256 of its contents, so embedded
 core/runtime or ABI-feature changes do not hide behind an unchanged release.
-External tools/libraries and execution-environment inputs still need integration
+Fingerprints also track the compiler command's effective configured environment,
+PATH, platform loader search path and working directory. Reordering configuration
+or changing a value overridden by a built-in package variable does not rebuild;
+changing an effective configured value or search path does. External tool/library
+contents and remaining compiler-owned execution inputs still need integration
 before this can be treated as a complete native build-cache identity.
 Dependency filtering uses the execution host and its matching cfg facts, not
 LLVM's potentially different native design triple. This requires the new
@@ -112,6 +116,9 @@ The shared `Compilation` setup can prepare either compiler's process and native
 target commands. Sioxc processes receive `WAFER_*` package/unit variables and
 the active `WAFER` executable; Cargo retains its `CARGO_*` environment. Rust
 wrappers, sysroot search paths and documentation commands stay Rust-only.
+Native compiler commands preserve the configured loader environment used by
+queries rather than adding Rust plugin/dependency search paths. Native target
+execution retains the existing artifact search-path setup.
 The shared `BuildRunner` also prepares Sioxc jobservers, layouts, output caches
 and collision checks. Its dry-run collects native design objects separately
 from executable tests; unsupported artifacts and Rust LTO options fail before
@@ -135,6 +142,17 @@ and preserves Cargo's Rust timing report. Native acceptance verifies actual outp
 and unit namespace separation; it does not link/import the independently emitted
 objects as reusable compiled libraries or claim complete toolchain freshness.
 
+Uplifted native artifacts also receive aggregate `.d` files through Cargo's
+existing transitive input collector. These are for external build systems, not
+the strict compiler-sidecar reader: `build.dep-info-basedir` may make their paths
+relative. Native output preserves symlink/parent-traversal aliases, quotes literal
+Make filenames, avoids rewriting unchanged content and atomically replaces the
+requested output entry without modifying an unrelated symlink target. Source/
+artifact collisions and incomplete native input collection fail without deleting
+the input. Actual GNU Make acceptance checks fresh/stale inputs, literal dollar
+expansions, spaces, punctuation, wildcards and backslashes; Rust rendering is
+unchanged. Unrepresentable Make paths are rejected rather than silently altered.
+
 Actual compiler-query acceptance is opt-in, not a fake compiler script or an
 implicit passing skip: set `WAFER_TEST_SIOXC` to that compiler binary and run
 `cargo test -p cargo --test sioxc_toolchain -- --ignored` plus
@@ -157,12 +175,13 @@ Native scheduling acceptance uses the same compiler/std variables:
 `cargo test -p cargo --lib compiler::job_queue::tests -- --ignored`.
 Shared compile-entry/flag/output acceptance uses them too:
 `cargo test -p cargo --lib compiler::sioxc::tests -- --include-ignored`.
+The aggregate-output acceptance in that group also requires actual GNU Make.
 
 Adapter validation: 23 executable CLI/Git/metadata/planning tests, four source-tracking
 regressions covering both tools, two actual Sioxc toolchain integration
-tests and 174 library tests (including 143 upstream Cargo tests and the explicitly
+tests and 178 library tests (including 143 upstream Cargo tests and the explicitly
 enabled native compiler-selection, shared-planning, process-setup, artifact, runner,
-fingerprint, scheduling and work-preparation tests) pass, along with
+fingerprint, scheduling, work-preparation, environment and aggregate-output tests) pass, along with
 formatting and strict relevant-target Clippy. Metadata/unit graphs and features match Cargo, Git pins
 are retained, and the reference Cargo binary still builds/runs a native path
 dependency project, its build script, doctest and timing report. API-level native

@@ -1,5 +1,5 @@
 use super::*;
-use crate::core::compiler::{DefaultExecutor, UnitInterner, UserIntent};
+use crate::core::compiler::{DefaultExecutor, UnitInterner, UserIntent, output_depinfo};
 use crate::core::{Shell, Target};
 use crate::ops::{CompileFilter, CompileOptions, create_sioxc_bcx};
 use crate::util::GlobalContext;
@@ -78,6 +78,10 @@ fn fixture(root: &Path, extra: &[String]) -> GlobalContext {
     fs::create_dir_all(root.join("rtl")).unwrap();
     fs::write(root.join("Wafer.toml"), "[package]\nname='device'\nversion='1.0.0'\nautolib=false\n[[bin]]\nname='chip'\npath='rtl/chip.siox'\n").unwrap();
     fs::write(root.join("rtl/chip.siox"), "module chip; entity First { value: integer out } impl First { value = 7; } entity Second { value: integer out } impl Second { value = 9; }\n").unwrap();
+    configured_context(root, extra)
+}
+
+fn configured_context(root: &Path, extra: &[String]) -> GlobalContext {
     let mut context = GlobalContext::new_wafer(Shell::new(), root.into(), root.join("home"));
     context.set_search_stop_path(root);
     let mut flags = vec![
@@ -103,6 +107,7 @@ struct NativeExecutor {
     invocations: Mutex<Vec<Vec<OsString>>>,
     force: AtomicBool,
     replace_with_directory: AtomicBool,
+    inputs: Mutex<Vec<Option<OsString>>>,
 }
 
 impl Executor for NativeExecutor {
@@ -116,6 +121,10 @@ impl Executor for NativeExecutor {
         stderr: &mut dyn FnMut(&str) -> CargoResult<()>,
     ) -> CargoResult<()> {
         assert_eq!(command.get_env("WAFER_CRATE_NAME").unwrap(), "chip");
+        self.inputs
+            .lock()
+            .unwrap()
+            .push(command.get_env("WAFER_TEST_NATIVE_INPUT"));
         self.invocations
             .lock()
             .unwrap()
@@ -253,4 +262,199 @@ fn owned_output_flags_are_rejected_before_creating_native_build_layouts() {
     assert!(error.to_string().contains("owned by Wafer"));
     assert!(!root.join("target").exists());
     assert_eq!(fs::read_to_string(outside).unwrap(), "sentinel");
+}
+
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
+fn native_fingerprints_track_effective_configured_environment_without_rewriting_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    drop(fixture(root, &[]));
+    fs::create_dir_all(root.join(".wafer")).unwrap();
+    let config = root.join(".wafer/config.toml");
+    let changed_path = std::env::join_paths(
+        std::iter::once(root.join("extra-path")).chain(std::env::split_paths(&tool("PATH"))),
+    )
+    .unwrap();
+    let path_setting = format!(
+        "\nPATH={{value={},force=true}}\n",
+        serde_json::to_string(changed_path.to_str().unwrap()).unwrap()
+    );
+    let rows = [
+        ("[env]\nWAFER_TEST_NATIVE_INPUT={value='one',force=true}\nWAFER_CRATE_NAME={value='ignored-a',force=true}\nSECOND={value='stable',force=true}\n".to_owned(), 1),
+        ("[env]\nSECOND={value='stable',force=true}\nWAFER_CRATE_NAME={value='ignored-b',force=true}\nWAFER_TEST_NATIVE_INPUT={value='one',force=true}\n".to_owned(), 1),
+        ("[env]\nWAFER_TEST_NATIVE_INPUT={value='two',force=true}\nSECOND={value='stable',force=true}\nWAFER_CRATE_NAME={value='ignored-b',force=true}\n".to_owned(), 2),
+        ("[env]\nWAFER_CRATE_NAME={value='ignored-b',force=true}\nSECOND={value='stable',force=true}\nWAFER_TEST_NATIVE_INPUT={value='two',force=true}\n".to_owned(), 2),
+    ];
+    let last = format!("{}{}", rows[3].0, path_setting);
+    let recorded = Arc::new(NativeExecutor::default());
+    let executor: Arc<dyn Executor> = recorded.clone();
+    let mut objects = Vec::new();
+    for (settings, expected) in rows.into_iter().chain([(last, 3)]) {
+        fs::write(&config, settings).unwrap();
+        let context = configured_context(root, &[]);
+        let ws = crate::core::Workspace::new(&root.join("Wafer.toml"), &context).unwrap();
+        let mut options = CompileOptions::new(&context, UserIntent::Build).unwrap();
+        options.build_config.jobs = 1;
+        let interner = UnitInterner::new();
+        let bcx = create_sioxc_bcx(&ws, &options, &interner).unwrap();
+        let built = BuildRunner::new(&bcx).unwrap().compile(&executor).unwrap();
+        assert_eq!(recorded.invocations.lock().unwrap().len(), expected);
+        objects.push(built.objects[0].path.clone());
+    }
+    assert!(objects.windows(2).all(|paths| paths[0] == paths[1]));
+    assert_eq!(
+        *recorded.inputs.lock().unwrap(),
+        [Some("one".into()), Some("two".into()), Some("two".into())]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC, WAFER_TEST_STD and GNU Make"]
+fn native_aggregate_dependencies_are_literal_fresh_and_understood_by_actual_make() {
+    use std::process::Command;
+    let version = Command::new("make").arg("--version").output().unwrap();
+    assert!(
+        version.status.success()
+            && String::from_utf8_lossy(&version.stdout).starts_with("GNU Make")
+    );
+    for (directory, relative) in [
+        ("space #$(shell touch injected):semi;", false),
+        ("wild[ab]*?project", false),
+        ("wild[ab]*?back\\directory", false),
+        ("percent%project", true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(directory);
+        fs::create_dir(&root).unwrap();
+        drop(fixture(&root, &[]));
+        let source = Path::new("rtl/literal \\; #cash$colon:pipe|semi;.siox");
+        fs::rename(root.join("rtl/chip.siox"), root.join(source)).unwrap();
+        fs::write(root.join("Wafer.toml"), format!("[package]\nname='device'\nversion='1.0.0'\nautolib=false\n[[bin]]\nname='chip'\npath={}\n", serde_json::to_string(source.to_str().unwrap()).unwrap())).unwrap();
+        if relative {
+            fs::create_dir_all(root.join(".wafer")).unwrap();
+            fs::write(
+                root.join(".wafer/config.toml"),
+                format!(
+                    "[build]\ndep-info-basedir={}\n",
+                    serde_json::to_string(root.to_str().unwrap()).unwrap()
+                ),
+            )
+            .unwrap();
+        }
+        let trap = dir.path().join("wildaZZproject/target/debug/chip.o");
+        fs::create_dir_all(trap.parent().unwrap()).unwrap();
+        fs::write(trap, "glob trap, not a compiled artifact").unwrap();
+        let context = configured_context(&root, &[]);
+        let ws = crate::core::Workspace::new(&root.join("Wafer.toml"), &context).unwrap();
+        let mut options = CompileOptions::new(&context, UserIntent::Build).unwrap();
+        options.build_config.jobs = 1;
+        let interner = UnitInterner::new();
+        let bcx = create_sioxc_bcx(&ws, &options, &interner).unwrap();
+        let recorded = Arc::new(NativeExecutor::default());
+        let executor: Arc<dyn Executor> = recorded.clone();
+        BuildRunner::new(&bcx).unwrap().compile(&executor).unwrap();
+        let depfile = root.join("target/debug/chip.d");
+        let text = fs::read_to_string(&depfile).unwrap();
+        assert!(text.contains("/std/"), "std sources missing from aggregate");
+        let before = paths::mtime(&depfile).unwrap();
+        BuildRunner::new(&bcx).unwrap().compile(&executor).unwrap();
+        assert_eq!(recorded.invocations.lock().unwrap().len(), 1);
+        assert_eq!(
+            paths::mtime(&depfile).unwrap(),
+            before,
+            "unchanged dep-info was rewritten"
+        );
+        let outside = root.join("unrelated-data");
+        fs::write(&outside, "preserve me").unwrap();
+        fs::remove_file(&depfile).unwrap();
+        std::os::unix::fs::symlink(&outside, &depfile).unwrap();
+        BuildRunner::new(&bcx).unwrap().compile(&executor).unwrap();
+        assert_eq!(recorded.invocations.lock().unwrap().len(), 1);
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "preserve me");
+        assert!(!depfile.is_symlink() && depfile.is_file());
+        let target = text.split_once(": ").unwrap().0;
+        fs::write(root.join("harness.mk"), format!("{target}:\n\t@false\n")).unwrap();
+        let object = if relative {
+            Path::new("target/debug/chip.o").to_path_buf()
+        } else {
+            root.join("target/debug/chip.o")
+        };
+        let query = || {
+            Command::new("make")
+                .current_dir(&root)
+                .args(["-r", "-f", "harness.mk", "-f"])
+                .arg(&depfile)
+                .arg("-q")
+                .arg(&object)
+                .output()
+                .unwrap()
+        };
+        let fresh = query();
+        assert!(
+            fresh.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&fresh.stdout),
+            String::from_utf8_lossy(&fresh.stderr)
+        );
+        assert!(
+            !root.join("injected").exists(),
+            "literal filename executed a Make expansion"
+        );
+        let compiled = paths::mtime(&root.join("target/debug/chip.o")).unwrap();
+        filetime::set_file_mtime(
+            root.join(source),
+            filetime::FileTime::from_unix_time(compiled.unix_seconds() + 1, 0),
+        )
+        .unwrap();
+        assert_eq!(
+            query().status.code(),
+            Some(1),
+            "Make missed a changed native input"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
+fn aggregate_native_dependencies_never_overwrite_an_explicit_source_in_the_output_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    drop(fixture(root, &[]));
+    let source = root.join("target/debug/chip.d");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    let original = fs::read(root.join("rtl/chip.siox")).unwrap();
+    fs::write(&source, &original).unwrap();
+    fs::write(root.join("Wafer.toml"), "[package]\nname='device'\nversion='1.0.0'\nautolib=false\n[[bin]]\nname='chip'\npath='target/debug/chip.d'\n").unwrap();
+    let context = configured_context(root, &[]);
+    let ws = crate::core::Workspace::new(&root.join("Wafer.toml"), &context).unwrap();
+    let mut options = CompileOptions::new(&context, UserIntent::Build).unwrap();
+    options.build_config.jobs = 1;
+    let interner = UnitInterner::new();
+    let bcx = create_sioxc_bcx(&ws, &options, &interner).unwrap();
+    let executor: Arc<dyn Executor> = Arc::new(NativeExecutor::default());
+    let error = BuildRunner::new(&bcx)
+        .unwrap()
+        .compile(&executor)
+        .err()
+        .unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("would overwrite a source or artifact")
+    );
+    assert_eq!(fs::read(&source).unwrap(), original);
+    // Simulate losing the internal sidecar between compilation and root finishing.
+    let mut runner = BuildRunner::new(&bcx).unwrap();
+    runner.prepare_units().unwrap();
+    runner.prepare().unwrap();
+    fs::remove_file(fingerprint::dep_info_loc(&mut runner, &bcx.roots[0])).unwrap();
+    let error = output_depinfo(&mut runner, &bcx.roots[0]).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("cannot collect native dependency inputs")
+    );
+    assert_eq!(fs::read(source).unwrap(), original);
 }

@@ -1563,6 +1563,30 @@ fn calculate_normal<T: UnitTargetData>(
         unit.pkg.manifest().lint_rustflags(),
     ));
     let mut config = StableHasher::new();
+    if matches!(
+        build_runner.bcx.target_data.compiler(),
+        CompilerRef::Sioxc(_)
+    ) {
+        let command = build_runner.compilation.compiler_process(
+            unit,
+            build_runner.is_primary_package(unit),
+            build_runner.bcx.ws.is_member(&unit.pkg),
+        )?;
+        let mut names = build_runner
+            .bcx
+            .gctx
+            .env_config()?
+            .keys()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
+        names.insert("PATH");
+        names.insert(paths::dylib_path_envvar());
+        command.get_cwd().hash(&mut config);
+        for name in names {
+            name.hash(&mut config);
+            command.get_env(name).hash(&mut config);
+        }
+    }
     if let Some(linker) = build_runner.compilation.target_linker(unit.kind) {
         linker.hash(&mut config);
     }

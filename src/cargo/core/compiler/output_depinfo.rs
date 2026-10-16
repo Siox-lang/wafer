@@ -6,13 +6,28 @@ use std::collections::{BTreeSet, HashSet};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use super::{BuildRunner, FileFlavor, Unit, fingerprint};
+// Modified for Wafer: reuse input collection, with native literal Make output and safety.
+use super::{BuildRunner, CompilerRef, FileFlavor, Unit, UnitTargetData, fingerprint};
 use crate::util::{CargoResult, internal};
+use anyhow::Context as _;
 use cargo_util::paths;
 use tracing::debug;
 
 /// Bacially just normalizes a given path and converts it to a string.
-fn render_filename<P: AsRef<Path>>(path: P, basedir: Option<&str>) -> CargoResult<String> {
+fn render_filename<P: AsRef<Path>>(
+    path: P,
+    basedir: Option<&str>,
+    native: bool,
+    target: bool,
+) -> CargoResult<String> {
+    if native {
+        let path = path.as_ref();
+        // Do not cancel symlink/.. components; native sidecars preserve disk aliases.
+        let path = basedir
+            .and_then(|base| path.strip_prefix(base).ok())
+            .unwrap_or(path);
+        return escape_native_path(path, target);
+    }
     fn wrap_path(path: &Path) -> CargoResult<String> {
         path.to_str()
             .ok_or_else(|| internal(format!("path `{:?}` not utf-8", path)))
@@ -41,9 +56,9 @@ fn render_filename<P: AsRef<Path>>(path: P, basedir: Option<&str>) -> CargoResul
 /// * ...and traverse transitive dependencies recursively
 ///
 /// [fingerprint dep-info]: super::fingerprint#fingerprint-dep-info-files
-fn add_deps_for_unit(
+fn add_deps_for_unit<T: UnitTargetData>(
     deps: &mut BTreeSet<PathBuf>,
-    build_runner: &mut BuildRunner<'_, '_>,
+    build_runner: &mut BuildRunner<'_, '_, T>,
     unit: &Unit,
     visited: &mut HashSet<Unit>,
 ) -> CargoResult<()> {
@@ -56,11 +71,17 @@ fn add_deps_for_unit(
     if !unit.mode.is_run_custom_build() {
         // Add dependencies from rustc dep-info output (stored in fingerprint directory)
         let dep_info_loc = fingerprint::dep_info_loc(build_runner, unit);
-        if let Some(paths) = fingerprint::parse_dep_info(
-            unit.pkg.root(),
-            build_runner.files().host_root(),
-            &dep_info_loc,
-        )? {
+        let build_root = if matches!(
+            build_runner.bcx.target_data.compiler(),
+            CompilerRef::Sioxc(_)
+        ) {
+            build_runner.bcx.ws.build_dir().into_path_unlocked()
+        } else {
+            build_runner.files().host_root().into()
+        };
+        if let Some(paths) =
+            fingerprint::parse_dep_info(unit.pkg.root(), &build_root, &dep_info_loc)?
+        {
             for path in paths.files.into_keys() {
                 deps.insert(path);
             }
@@ -120,11 +141,22 @@ fn add_deps_for_unit(
 /// `Cargo.lock`.
 ///
 /// [`fingerprint`]: super::fingerprint#dep-info-files
-pub fn output_depinfo(build_runner: &mut BuildRunner<'_, '_>, unit: &Unit) -> CargoResult<()> {
+pub fn output_depinfo<T: UnitTargetData>(
+    build_runner: &mut BuildRunner<'_, '_, T>,
+    unit: &Unit,
+) -> CargoResult<()> {
     let bcx = build_runner.bcx;
-    let mut deps = BTreeSet::new();
+    let native = matches!(bcx.target_data.compiler(), CompilerRef::Sioxc(_));
+    let mut inputs = BTreeSet::new();
     let mut visited = HashSet::new();
-    let success = add_deps_for_unit(&mut deps, build_runner, unit, &mut visited).is_ok();
+    let collected = add_deps_for_unit(&mut inputs, build_runner, unit, &mut visited);
+    let success = if native {
+        // Without complete inputs we cannot safely identify an output-slot source.
+        collected.context("cannot collect native dependency inputs")?;
+        true
+    } else {
+        collected.is_ok()
+    };
     let basedir_string;
     let basedir = match bcx.gctx.build_config()?.dep_info_basedir.clone() {
         Some(value) => {
@@ -138,9 +170,9 @@ pub fn output_depinfo(build_runner: &mut BuildRunner<'_, '_>, unit: &Unit) -> Ca
         }
         None => None,
     };
-    let deps = deps
+    let deps = inputs
         .iter()
-        .map(|f| render_filename(f, basedir))
+        .map(|f| render_filename(f, basedir, native, false))
         .collect::<CargoResult<Vec<_>>>()?;
 
     for output in build_runner.outputs(unit)?.iter().filter(|o| {
@@ -152,7 +184,34 @@ pub fn output_depinfo(build_runner: &mut BuildRunner<'_, '_>, unit: &Unit) -> Ca
         if let Some(ref link_dst) = output.hardlink {
             let output_path = link_dst.with_extension("d");
             if success {
-                let target_fn = render_filename(link_dst, basedir)?;
+                let target_fn = render_filename(link_dst, basedir, native, true)?;
+                if native {
+                    let canonical =
+                        |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
+                    let destination = canonical(&output_path);
+                    anyhow::ensure!(
+                        inputs
+                            .iter()
+                            .chain([&output.path, link_dst])
+                            .all(|input| canonical(input) != destination),
+                        "native aggregate dependency output {} would overwrite a source or artifact",
+                        output_path.display()
+                    );
+                    let text = format!("{target_fn}: {}\n", deps.join(" "));
+                    if paths::read(&output_path).ok().as_deref() != Some(text.as_str()) {
+                        // Persist replaces the requested entry, never a symlink's unrelated target.
+                        let mut temporary =
+                            tempfile::NamedTempFile::new_in(output_path.parent().unwrap())?;
+                        temporary.write_all(text.as_bytes())?;
+                        temporary.persist(&output_path).with_context(|| {
+                            format!(
+                                "cannot write native dependency output {}",
+                                output_path.display()
+                            )
+                        })?;
+                    }
+                    continue;
+                }
 
                 // If nothing changed don't recreate the file which could alter
                 // its mtime
@@ -185,3 +244,60 @@ pub fn output_depinfo(build_runner: &mut BuildRunner<'_, '_>, unit: &Unit) -> Ca
     }
     Ok(())
 }
+
+/// Literal recipe-free Make output, not shell quoting or glob patterns.
+fn escape_native_path(path: &Path, target: bool) -> CargoResult<String> {
+    let path = path
+        .to_str()
+        .context("native dependency paths must be UTF-8")?;
+    anyhow::ensure!(
+        !(target && path.contains('%') && path.contains(['*', '?', '['])),
+        "native dependency targets cannot combine '%' with wildcard characters"
+    );
+    let quoted = |character| {
+        matches!(character, ' ' | '#' | ':' | ';' | '*' | '?' | '[')
+            || (character == '|' && !target)
+            || (character == '%' && target)
+    };
+    let wildcard = path.contains(['*', '?', '[']);
+    let mut escaped = String::new();
+    let mut characters = path.chars().peekable();
+    while let Some(character) = characters.next() {
+        match character {
+            '\t' | '\n' | '\r' | '\0' | '=' => {
+                anyhow::bail!("unrepresentable native dependency path {path:?}")
+            }
+            '\\' => {
+                let mut count = 1;
+                while characters.peek() == Some(&'\\') {
+                    characters.next();
+                    count += 1;
+                }
+                // Make's wildcard expansion consumes another backslash quoting level.
+                if wildcard {
+                    count *= 2;
+                }
+                let count = if characters.peek() == Some(&';') {
+                    4 * count
+                } else if characters.peek().is_none_or(|&next| quoted(next)) {
+                    2 * count
+                } else {
+                    count
+                };
+                escaped.extend(std::iter::repeat_n('\\', count));
+            }
+            // Recipe-free rules pass semicolon quoting through two Make parser stages.
+            ';' => escaped.push_str("\\\\\\;"),
+            character if quoted(character) => {
+                escaped.push('\\');
+                escaped.push(character);
+            }
+            '$' => escaped.push_str("$$"),
+            _ => escaped.push(character),
+        }
+    }
+    Ok(escaped)
+}
+
+#[cfg(test)]
+mod tests;

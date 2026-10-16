@@ -773,3 +773,76 @@ execution-input/external-tool identity, reusable metadata/linking, profile/JSON
 coverage and test batching; native aggregate external dep-info also remains.
 Compiler/corpus WIP retains its separate green-gate restriction. No dependencies,
 LLVM edits or push; preserve main and all unrelated worktrees.
+
+## 2026-10-16 — Codex: effective native execution environment
+
+Own Compilation's native compiler environment branch, native fingerprint config
+and focused process/common-entry acceptance. Native compiler invocations must
+match their query environment, not inject Rust plugin/dependency loader paths.
+Use Cargo's existing config fingerprint to track effective configured values
+(sorted, after built-in overrides), PATH, platform loader search path and cwd.
+Do not hash ephemeral jobserver tokens or pretend this tracks clang/system
+library bytes: those require compiler-owned input facts, not Wafer hardcodings.
+Preserve Rust process/fingerprint behavior and native target-process preparation.
+CLI stays gated, no compiler/LLVM source changes or push; keep previous commits.
+
+Environment gate713612 exited75 before running; no test failure/pass. Lock and
+process inspection now shows no live verification-lock holder (the peer release
+build has finished; its remaining bounded diagnostic shell is not a lock owner).
+Retry the identical complete gate after a short interval, without bypassing locks
+or interrupting peer work. Source remains frozen for that eventual verification.
+
+Second environment attempt718744 also exited75 before running. Confirmed live
+peer718608 now holds the lock for full siox-conv CI; monitor that exact PID, do
+not retry against its live job. No owned verifier/waiter is live, so broaden
+this unverified native-input milestone with the pending aggregate dep-info work
+while the peer runs. Own output_depinfo.rs and the native finish_root hook: reuse
+Cargo's existing transitive input walker and root output paths, preserve Rust
+rendering, and add native literal Make quoting/atomic unchanged-file writes and
+output/source protection. Test actual GNU Make plus API freshness, not just a
+text snapshot. External tool bytes/compiled libraries remain explicitly pending.
+
+Native environment and aggregate-output source/tests are now ready for the full
+gate; expected207 selected Rust tests (178 library plus29 integrations), subject
+to actual results. Native aggregate tests include genuine GNU Make freshness,
+literal expansion/glob traps, source-slot protection, symlink-target preservation
+and transitive source inputs. Use tempfile persistence on the requested entry:
+Cargo's write_atomic intentionally follows symlinks and is not suitable here.
+No owned verification is live; peer718608 is confirmed live in bitpack corpus
+CI. Wait for that exact peer to terminate before launching the normal bounded
+gate; no fragile terminal queue or lock bypass. Keep this source frozen.
+
+Gate810812 completed failed101 (176 library tests passed, two failed), peak
+1287299072 bytes. The codec test incorrectly sent relative paths to the strict
+compiler-sidecar reader. Actual GNU Make also exposed a real aggregate quoting
+gap: literal backslashes need an extra quoting level when wildcard expansion
+runs on the same filename. Own fixes in output_depinfo and its tests; keep the
+compiler-sidecar protocol separate from aggregate Make output. Also make native
+input-collection failures return an error before the inherited stale-file
+deletion path, so an output-slot source cannot be deleted on that failure.
+No compiler edits, lowered test coverage, new dependencies or push.
+
+Follow-up819618 failed101 while compiling the added regression (missing import
+and mutable runner argument); fixed both before rerunning the complete gate.
+Final gate siox-job-3000-1792132494952693091-822509.service completed
+exited/success/0, peak1599807488 bytes. All207 selected Rust tests pass
+(178 library plus29 integrations; native child/doctest results not double
+counted), including actual Sioxc/std execution and GNU Make fresh/stale checks.
+Fmt and strict relevant-target Clippy pass. AST update:8886 nodes/20311 edges;
+no LLM extraction. No limits were raised or peer work interrupted.
+
+Native configured values/search paths/cwd now feed the existing fingerprint.
+Compiler loader configuration matches query setup, without Rust plugin paths.
+Aggregate native output reuses the transitive walker, keeps aliases/relative
+paths, and atomically replaces only its own entry. Real Make tests cover literal
+expansions, wildcard traps and literal backslashes (including a wildcard-bearing
+directory); unchanged output stays untouched. Complete-input and missing-input
+source-slot regressions both preserve source bytes. Rust output is unchanged.
+
+Only docs/evidence follow this accepted executable state. Completion estimate56%
+of Cargo-based Wafer integration. Full compiler-owned external-input/tool/library
+identity, reusable compiled-library metadata/linking, remaining profiles/JSON,
+test batching and registry/platform acceptance remain. CLI builds stay disabled;
+compiler/corpus WIP remains local under its separate gate. No dependencies,
+LLVM edits or push; previous three verified commits were pushed on explicit
+request, while this new milestone is local until a new push request.

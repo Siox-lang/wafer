@@ -48,10 +48,19 @@ fn fixture(root: &std::path::Path, config: &str) -> GlobalContext {
 fn shared_compilation_prepares_real_sioxc_object_test_and_native_run_processes() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let context = fixture(
-        root,
-        "[build]\nsioxcflags=['--debug']\n[env]\nWAFER_NATIVE_ENV='selected'\n",
+    let variable = cargo_util::paths::dylib_path_envvar();
+    let loader = cargo_util::paths::join_paths(
+        &std::iter::once(root.join("native-loader"))
+            .chain(cargo_util::paths::dylib_path())
+            .collect::<Vec<_>>(),
+        variable,
+    )
+    .unwrap();
+    let config = format!(
+        "[build]\nsioxcflags=['--debug']\n[env]\nWAFER_NATIVE_ENV='selected'\n{variable}={{value={},force=true}}\n",
+        serde_json::to_string(loader.to_str().unwrap()).unwrap()
     );
+    let context = fixture(root, &config);
     let ws = Workspace::new(&root.join("Wafer.toml"), &context).unwrap();
     let mut options = CompileOptions::new(&context, UserIntent::Build).unwrap();
     options.filter = CompileFilter::lib_only();
@@ -98,6 +107,7 @@ fn shared_compilation_prepares_real_sioxc_object_test_and_native_run_processes()
         assert_eq!(command.get_env("WAFER_PKG_AUTHORS"), Some("Example".into()));
         assert_eq!(command.get_env("WAFER_CRATE_NAME"), Some("vendor".into()));
         assert_eq!(command.get_env("WAFER_NATIVE_ENV"), Some("selected".into()));
+        assert_eq!(command.get_env(variable), Some(loader.clone()));
         assert!(
             !command
                 .get_envs()

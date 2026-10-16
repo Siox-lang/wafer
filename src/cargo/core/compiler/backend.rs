@@ -113,4 +113,7 @@ impl<'gctx> CompilerBackend<'gctx> for SioxcTargetData {
     ) -> CargoResult<Work> {
         sioxc::prepare(runner, unit, exec)
     }
+    fn finish_root(runner: &mut BuildRunner<'_, 'gctx, Self>, unit: &Unit) -> CargoResult<()> {
+        output_depinfo(runner, unit)
+    }
 }

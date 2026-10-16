@@ -331,62 +331,65 @@ impl<'gctx> Compilation<'gctx> {
         kind: CompileKind,
         tool_kind: ToolKind,
     ) -> CargoResult<ProcessBuilder> {
-        let mut search_path = Vec::new();
-        if tool_kind.is_compiler_tool() {
-            if matches!(tool_kind, ToolKind::Rustdoc) {
-                // HACK: `rustdoc --test` not only compiles but executes doctests.
-                // Ideally only execution phase should have search paths appended,
-                // so the executions can find native libs just like other tests.
-                // However, there is no way to separate these two phase, so this
-                // hack is added for both phases.
-                // TODO: handle doctest-xcompile
+        // Native compilers have no Rust plugins; preserve the same loader environment as queries.
+        if !(self.is_sioxc && matches!(tool_kind, ToolKind::Compiler)) {
+            let mut search_path = Vec::new();
+            if tool_kind.is_compiler_tool() {
+                if matches!(tool_kind, ToolKind::Rustdoc) {
+                    // HACK: `rustdoc --test` not only compiles but executes doctests.
+                    // Ideally only execution phase should have search paths appended,
+                    // so the executions can find native libs just like other tests.
+                    // However, there is no way to separate these two phase, so this
+                    // hack is added for both phases.
+                    // TODO: handle doctest-xcompile
+                    search_path.extend(super::filter_dynamic_search_path(
+                        self.native_dirs.iter(),
+                        &self.root_output[&CompileKind::Host],
+                    ));
+                }
+                search_path.push(self.deps_output[&CompileKind::Host].clone());
+            } else {
                 search_path.extend(super::filter_dynamic_search_path(
                     self.native_dirs.iter(),
-                    &self.root_output[&CompileKind::Host],
+                    &self.root_output[&kind],
                 ));
-            }
-            search_path.push(self.deps_output[&CompileKind::Host].clone());
-        } else {
-            search_path.extend(super::filter_dynamic_search_path(
-                self.native_dirs.iter(),
-                &self.root_output[&kind],
-            ));
-            search_path.push(self.deps_output[&kind].clone());
-            search_path.push(self.root_output[&kind].clone());
-            // For build-std, we don't want to accidentally pull in any shared
-            // libs from the sysroot that ships with rustc. This may not be
-            // required (at least I cannot craft a situation where it
-            // matters), but is here to be safe.
-            if self.gctx.cli_unstable().build_std.is_none() ||
+                search_path.push(self.deps_output[&kind].clone());
+                search_path.push(self.root_output[&kind].clone());
+                // For build-std, we don't want to accidentally pull in any shared
+                // libs from the sysroot that ships with rustc. This may not be
+                // required (at least I cannot craft a situation where it
+                // matters), but is here to be safe.
+                if self.gctx.cli_unstable().build_std.is_none() ||
                 // Proc macros dynamically link to std, so set it anyway.
                 pkg.proc_macro()
-            {
-                if let Some(directory) = self.sysroot_target_libdir.get(&kind) {
-                    search_path.push(directory.clone());
+                {
+                    if let Some(directory) = self.sysroot_target_libdir.get(&kind) {
+                        search_path.push(directory.clone());
+                    }
                 }
             }
-        }
 
-        let dylib_path = paths::dylib_path();
-        let dylib_path_is_empty = dylib_path.is_empty();
-        if dylib_path.starts_with(&search_path) {
-            search_path = dylib_path;
-        } else {
-            search_path.extend(dylib_path.into_iter());
-        }
-        if cfg!(target_os = "macos") && dylib_path_is_empty {
-            // These are the defaults when DYLD_FALLBACK_LIBRARY_PATH isn't
-            // set or set to an empty string. Since Cargo is explicitly setting
-            // the value, make sure the defaults still work.
-            if let Some(home) = self.gctx.get_env_os("HOME") {
-                search_path.push(PathBuf::from(home).join("lib"));
+            let dylib_path = paths::dylib_path();
+            let dylib_path_is_empty = dylib_path.is_empty();
+            if dylib_path.starts_with(&search_path) {
+                search_path = dylib_path;
+            } else {
+                search_path.extend(dylib_path.into_iter());
             }
-            search_path.push(PathBuf::from("/usr/local/lib"));
-            search_path.push(PathBuf::from("/usr/lib"));
-        }
-        let search_path = paths::join_paths(&search_path, paths::dylib_path_envvar())?;
+            if cfg!(target_os = "macos") && dylib_path_is_empty {
+                // These are the defaults when DYLD_FALLBACK_LIBRARY_PATH isn't
+                // set or set to an empty string. Since Cargo is explicitly setting
+                // the value, make sure the defaults still work.
+                if let Some(home) = self.gctx.get_env_os("HOME") {
+                    search_path.push(PathBuf::from(home).join("lib"));
+                }
+                search_path.push(PathBuf::from("/usr/local/lib"));
+                search_path.push(PathBuf::from("/usr/lib"));
+            }
+            let search_path = paths::join_paths(&search_path, paths::dylib_path_envvar())?;
 
-        cmd.env(paths::dylib_path_envvar(), &search_path);
+            cmd.env(paths::dylib_path_envvar(), &search_path);
+        }
         if let Some(meta_vec) = script_metas {
             for meta in meta_vec {
                 if let Some(env) = self.extra_env.get(meta) {

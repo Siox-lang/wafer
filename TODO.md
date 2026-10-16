@@ -33,12 +33,17 @@
 - [x] Use one high-level compile entry with typed compiler work hooks; verify actual
   Sioxc flags/source paths, sidecars, cached diagnostics, force rebuilds and artifact
   uplift/export on dirty/fresh jobs. Preserve Rust custom builds and doctests.
+- [x] Track effective configured native compiler environment, PATH, loader search
+  path and cwd in the existing config fingerprint; preserve query/compile loader
+  consistency and verify stable/rebuilt jobs without rewriting source.
+- [x] Reuse Cargo's transitive input walker for native aggregate dep-info; verify
+  literal GNU Make freshness, unchanged-file mtimes, relative paths, symlink
+  target preservation and source-slot safety, including failed input collection.
 - Adapt external commands and remaining compiler/registry environment contracts.
-- Complete native build-cache input tracking. Track execution environment/selected
-  std and external tools/libraries, not only
-  the already captured compiler binary, before enabling native build-cache reuse.
+- Complete native build-cache input tracking. Add compiler-owned execution inputs
+  and external-tool/library contents beyond the captured compiler binary,
+  source/std sidecars and effective configured environment before enabling builds.
 - Map remaining native profiles/options and structured diagnostics; no rustc spoofing.
-- Add literal-safe aggregate dep-info for uplifted native artifacts/external build systems.
 - Compile/reuse Siox dependencies with version-isolated identities and metadata.
 - Adapt native test discovery/batching and simulation/structural top selection.
 - Carry project-config/LSP boundary and output safety from the existing Wafer.
@@ -51,7 +56,7 @@ Copying upstream functionality does not prove it works with Siox.
 
 Verified adapter: 23 executable CLI/Git/metadata/planning tests, four source-tracking
 regressions for both tools, two actual Sioxc toolchain integrations,
-174 library tests (143 upstream, native selection/planning/dep-info/process/artifacts/runner/fingerprints/scheduling/work explicitly enabled), formatting
+178 library tests (143 upstream, native selection/planning/dep-info/process/artifacts/runner/fingerprints/scheduling/work/environment/aggregate output explicitly enabled), formatting
 and strict relevant-target Clippy, including a real Cargo reference native build.
 Native compilation is exercised through the shared API; CLI builds and compiled
 dependency libraries remain unsupported, not silently delegated to Rust. Compiler query
