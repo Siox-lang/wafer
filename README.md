@@ -100,8 +100,11 @@ planning implementation serves both compilers; `create_sioxc_bcx` exposes the
 Sioxc context and the explicit unit-graph CLI prints that plan. Native acceptance
 covers versioned library units, features, profiles and target filters through
 Cargo's existing planner and host-unit deduplication. Rust std/MSRV handling
-remains Rust-specific. Both backends now use the same `BuildRunner::compile`
-entry point and recursive unit/fingerprint/job pipeline. Typed compiler hooks
+remains Rust-specific. Public `ops::compile`/`compile_with_exec` now select the
+compiler from the workspace and use the same `BuildRunner::compile` entry point
+and recursive unit/fingerprint/job pipeline. The build command's unit-graph path
+also uses this entry rather than manually constructing a native context.
+Typed compiler hooks
 prepare actual Rust or Sioxc work and retain Rust-only build-script/doc handling.
 The same queue supplies dependency ordering, jobserver limits and failure handling.
 Configured Sioxc flags use Cargo's existing precedence: `WAFER_ENCODED_SIOXCFLAGS`
@@ -116,13 +119,33 @@ structural `--top`, lint levels, debug and verbose), while Wafer owns source,
 output, dep-info and mode arguments. Output/query overrides and unknown switches
 fail before build layouts. Only opt-level0/full-debug and human diagnostics are
 currently mapped; other optimization/debug profiles, Rust backend flags and
-native JSON diagnostics fail explicitly. CLI build/check/test execution remains
+native JSON diagnostics fail explicitly. Native work validation runs before
+layout creation. Non-default `build.warnings` policies also fail explicitly until
+structured diagnostic handling is mapped; native lint flags remain available.
+Siox manifests do not receive Rust's missing-edition warning; reference Cargo
+retains it. CLI build/check/test execution remains
 disabled until complete input/cache and library contracts are ready.
 Compiled-library formats are not emulated.
 
 Embedded users can construct a sandboxed Wafer context with
 `GlobalContext::new_wafer(shell, cwd, home)`; the existing `new` remains Cargo's
 constructor. Neither requires changing the process directory or environment.
+
+`ops::run_tests` now uses the same workspace compile entry and Cargo test loop
+for native tests. Sioxc batches `#[test]` entities into each target executable;
+Wafer does not rediscover entities or supply a second simulation engine. Actual
+API acceptance covers independent library/integration-test workspace targets,
+native listing/filtering, VCD output, fresh skips, no-run, fail-fast and
+no-fail-fast. Native planning does not add Rust doctest units. Quiet tool output
+does not inject Rust libtest's `--quiet` flag or accidentally filter out all tests.
+The native harness currently accepts one name filter, `--list`, and
+`-o`/`--output` waveform paths. Unsupported flags such as `--nocapture`, `--exact`
+and `--ignored` are rejected before compiler lookup rather than silently selecting
+zero tests. Rust harness arguments, including quiet/`--nocapture`, pass through
+unchanged. This is API-level support, not an enabled `wafer test` command.
+An ordinary native object still needs a structural root; it is not a reusable
+multi-entity library archive. Dependent library metadata/imports/linking remain
+unfinished and are not bypassed by skipping Cargo's dependency edges.
 
 The shared `Compilation` setup can prepare either compiler's process and native
 target commands. Sioxc processes receive `WAFER_*` package/unit variables and
@@ -191,12 +214,13 @@ The aggregate-output acceptance in that group also requires actual GNU Make.
 
 Adapter validation: 25 executable CLI/Git/metadata/planning tests, four source-tracking
 regressions covering both tools, two actual Sioxc toolchain integration
-tests and 178 library tests (including 143 upstream Cargo tests and the explicitly
+tests and 183 library tests (including 143 upstream Cargo tests and the explicitly
 enabled native compiler-selection, shared-planning, process-setup, artifact, runner,
-fingerprint, scheduling, work-preparation, environment and aggregate-output tests) pass, along with
+fingerprint, scheduling, work-preparation, environment, aggregate-output and public
+workspace/test API tests) pass, along with
 formatting and strict relevant-target Clippy. Metadata/unit graphs and features match Cargo, Git pins
 are retained, and the reference Cargo binary still builds/runs a native path
-dependency project, its build script, doctest and timing report. API-level native
+dependency project, its build script, unit test, doctest and timing report. API-level native
 compilation is exercised; this is not complete Cargo-compatible Siox project-build
 support or an enabled build command. The full
 upstream Cargo integration suite is not yet validated. The

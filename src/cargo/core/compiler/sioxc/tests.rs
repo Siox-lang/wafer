@@ -120,7 +120,10 @@ impl Executor for NativeExecutor {
         stdout: &mut dyn FnMut(&str) -> CargoResult<()>,
         stderr: &mut dyn FnMut(&str) -> CargoResult<()>,
     ) -> CargoResult<()> {
-        assert_eq!(command.get_env("WAFER_CRATE_NAME").unwrap(), "chip");
+        assert_eq!(
+            command.get_env("WAFER_CRATE_NAME").unwrap(),
+            target.crate_name().as_str()
+        );
         self.inputs
             .lock()
             .unwrap()
@@ -228,10 +231,7 @@ fn shared_compile_entry_uses_real_target_flags_sidecars_and_uplift_on_dirty_and_
     drop(probe);
     drop(bcx);
     options.build_config.requested_profile = "release".into();
-    let bcx = create_sioxc_bcx(&ws, &options, &interner).unwrap();
-    let error = BuildRunner::new(&bcx)
-        .unwrap()
-        .compile(&executor)
+    let error = crate::ops::compile_with_exec(&ws, &options, &executor)
         .err()
         .unwrap();
     assert!(error.to_string().contains("opt-level=0"));
@@ -457,4 +457,168 @@ fn aggregate_native_dependencies_never_overwrite_an_explicit_source_in_the_outpu
             .contains("cannot collect native dependency inputs")
     );
     assert_eq!(fs::read(source).unwrap(), original);
+}
+
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
+fn public_workspace_compile_dispatches_native_work_and_reuses_fingerprints() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let context = fixture(root, &[]);
+    let ws = crate::core::Workspace::new(&root.join("Wafer.toml"), &context).unwrap();
+    let mut options = CompileOptions::new(&context, UserIntent::Build).unwrap();
+    options.build_config.jobs = 1;
+    let recorded = Arc::new(NativeExecutor::default());
+    let executor: Arc<dyn Executor> = recorded.clone();
+    let first = crate::ops::compile_with_exec(&ws, &options, &executor).unwrap();
+    assert_eq!(first.objects.len(), 1);
+    assert!(first.tests.is_empty() && first.binaries.is_empty());
+    let path = &first.objects[0].path;
+    assert!(fs::metadata(path).unwrap().len() > 0);
+    let second = crate::ops::compile_with_exec(&ws, &options, &executor).unwrap();
+    assert_eq!(second.objects[0].path, *path);
+    assert_eq!(recorded.invocations.lock().unwrap().len(), 1);
+    let built = crate::ops::compile(&ws, &options).unwrap();
+    assert_eq!(built.objects[0].path, *path);
+    assert!(root.join("target/debug/chip.d").is_file());
+}
+
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
+fn public_workspace_test_pipeline_batches_filters_runs_and_preserves_native_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut context = fixture(root, &[]);
+    fs::write(
+        root.join("Wafer.toml"),
+        "[workspace]\nmembers=['batch','smoke']\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("batch/src")).unwrap();
+    fs::create_dir_all(root.join("smoke/tests")).unwrap();
+    fs::write(
+        root.join("batch/Wafer.toml"),
+        "[package]\nname='device'\nversion='1.0.0'\n[lib]\nname='chip'\n",
+    )
+    .unwrap();
+    fs::write(root.join("smoke/Wafer.toml"), "[package]\nname='smoke'\nversion='1.0.0'\nautolib=false\n[[test]]\nname='smoke'\npath='tests/smoke.siox'\n").unwrap();
+    fs::write(root.join("batch/src/lib.siox"), "module api; #[test] entity Pass {} impl Pass { process { assert!(2 + 2 == 4); } } #[test] entity Fail {} impl Fail { process { assert!(false); } }\n").unwrap();
+    fs::write(
+        root.join("smoke/tests/smoke.siox"),
+        "module smoke; #[test] entity Smoke {} impl Smoke { process { assert!(false); } }\n",
+    )
+    .unwrap();
+    context.set_env(
+        [
+            ("SIOXC".into(), tool("WAFER_TEST_SIOXC")),
+            (
+                "WAFER_ENCODED_SIOXCFLAGS".into(),
+                format!("--std\u{1f}{}\u{1f}-Awarnings", tool("WAFER_TEST_STD")),
+            ),
+            ("RUSTC".into(), "must-not-run-rustc".into()),
+            ("RUSTDOC".into(), "must-not-run-rustdoc".into()),
+        ]
+        .into(),
+    );
+    let ws = crate::core::Workspace::new(&root.join("Wafer.toml"), &context).unwrap();
+    let mut options = CompileOptions::new(&context, UserIntent::Test).unwrap();
+    options.spec = crate::ops::Packages::Default;
+    options.build_config.jobs = 1;
+    let recorded = Arc::new(NativeExecutor::default());
+    let executor: Arc<dyn Executor> = recorded.clone();
+    let built = crate::ops::compile_with_exec(&ws, &options, &executor).unwrap();
+    assert_eq!(built.tests.len(), 2);
+    assert!(built.objects.is_empty() && built.binaries.is_empty() && built.to_doc_test.is_empty());
+    assert_eq!(recorded.invocations.lock().unwrap().len(), 2);
+    let library = built
+        .tests
+        .iter()
+        .find(|test| test.unit.target.is_lib())
+        .unwrap();
+    let list = built
+        .target_process(&library.path, library.unit.kind, &library.unit.pkg, None)
+        .unwrap()
+        .arg("--list")
+        .exec_with_output()
+        .unwrap();
+    let names = String::from_utf8(list.stdout).unwrap();
+    let mut names = names.lines().collect::<Vec<_>>();
+    names.sort();
+    assert_eq!(names, ["api::Fail", "api::Pass"]);
+    crate::ops::compile_with_exec(&ws, &options, &executor).unwrap();
+    assert_eq!(recorded.invocations.lock().unwrap().len(), 2);
+    let mut test_options = crate::ops::TestOptions {
+        compile_opts: options,
+        no_run: true,
+        no_fail_fast: false,
+    };
+    let error = crate::ops::run_tests(&ws, &test_options, &["--nocapture"])
+        .err()
+        .unwrap();
+    assert!(
+        error
+            .error
+            .unwrap()
+            .to_string()
+            .contains("unsupported native test harness argument")
+    );
+    let vcd = root.join("public-api.vcd");
+    let arguments = ["api::Pass", "-o", vcd.to_str().unwrap()];
+    crate::ops::run_tests(&ws, &test_options, &arguments).unwrap();
+    assert!(!vcd.exists(), "no-run executed a test");
+    context
+        .shell()
+        .set_verbosity(crate::core::shell::Verbosity::Quiet);
+    test_options.no_run = false;
+    crate::ops::run_tests(&ws, &test_options, &arguments).unwrap();
+    assert!(
+        fs::read_to_string(&vcd)
+            .unwrap()
+            .contains("$enddefinitions $end")
+    );
+    let error = crate::ops::run_tests(&ws, &test_options, &["api::Fail"])
+        .err()
+        .unwrap();
+    assert_eq!(error.exit_code, 1);
+    test_options.no_fail_fast = true;
+    let error = crate::ops::run_tests(&ws, &test_options, &[])
+        .err()
+        .unwrap();
+    assert_eq!(error.exit_code, 101);
+    assert!(
+        error
+            .error
+            .unwrap()
+            .to_string()
+            .contains("2 targets failed")
+    );
+}
+
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
+fn public_workspace_compile_rejects_unmapped_native_warning_policy_before_layouts() {
+    for policy in ["deny", "allow"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut context = fixture(root, &[]);
+        context.nightly_features_allowed = true;
+        context
+            .configure(
+                0,
+                false,
+                None,
+                false,
+                false,
+                false,
+                &None,
+                &["warnings".into()],
+                &[format!("build.warnings={policy:?}")],
+            )
+            .unwrap();
+        let ws = crate::core::Workspace::new(&root.join("Wafer.toml"), &context).unwrap();
+        let options = CompileOptions::new(&context, UserIntent::Build).unwrap();
+        let error = crate::ops::compile(&ws, &options).err().unwrap();
+        assert!(error.to_string().contains("build.warnings"));
+        assert!(!root.join("target/debug").exists());
+    }
 }

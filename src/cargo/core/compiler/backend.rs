@@ -100,12 +100,6 @@ impl<'gctx> CompilerBackend<'gctx> for RustcTargetData<'gctx> {
 }
 
 impl<'gctx> CompilerBackend<'gctx> for SioxcTargetData {
-    fn prepare_runner(runner: &mut BuildRunner<'_, 'gctx, Self>) -> CargoResult<()> {
-        for unit in runner.bcx.unit_graph.keys() {
-            sioxc::validate(runner, unit)?;
-        }
-        Ok(())
-    }
     fn work(
         runner: &mut BuildRunner<'_, 'gctx, Self>,
         unit: &Unit,

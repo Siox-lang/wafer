@@ -1,8 +1,8 @@
 //! Native Sioxc work, using Cargo's existing executor, input cache and artifact handling.
 
 use super::{
-    BuildRunner, CompileMode, Executor, MessageFormat, OutputOptions, SioxcTargetData, Unit, Work,
-    fingerprint, on_stderr_line, on_stdout_line,
+    BuildContext, BuildRunner, CompileMode, Executor, MessageFormat, OutputOptions,
+    SioxcTargetData, Unit, UnitTargetData, Work, fingerprint, on_stderr_line, on_stdout_line,
 };
 use crate::util::CargoResult;
 use cargo_util::paths;
@@ -61,8 +61,8 @@ pub(super) fn validate_flags(flags: &[String], mode: CompileMode) -> CargoResult
     Ok(())
 }
 
-pub(super) fn validate(
-    runner: &BuildRunner<'_, '_, SioxcTargetData>,
+pub(super) fn validate<T: UnitTargetData>(
+    bcx: &BuildContext<'_, '_, T>,
     unit: &Unit,
 ) -> CargoResult<()> {
     validate_flags(&unit.rustflags, unit.mode)?;
@@ -71,12 +71,16 @@ pub(super) fn validate(
         "unsupported Sioxc compilation mode"
     );
     anyhow::ensure!(
-        !runner.bcx.build_config.build_plan && !runner.bcx.build_config.dry_run,
+        !bcx.build_config.build_plan && !bcx.build_config.dry_run,
         "Sioxc native work does not implement build-plan/dry-run execution"
     );
     anyhow::ensure!(
-        matches!(runner.bcx.build_config.message_format, MessageFormat::Human),
+        matches!(bcx.build_config.message_format, MessageFormat::Human),
         "Sioxc native work currently supports human diagnostics only"
+    );
+    anyhow::ensure!(
+        bcx.gctx.warning_handling()? == crate::util::context::WarningHandling::Warn,
+        "Sioxc build.warnings policies require structured diagnostics; use native lint flags instead"
     );
     anyhow::ensure!(
         unit.profile.opt_level.as_str() == "0"
@@ -101,7 +105,7 @@ pub(crate) fn prepare(
     unit: &Unit,
     exec: &Arc<dyn Executor>,
 ) -> CargoResult<Work> {
-    validate(runner, unit)?;
+    validate(runner.bcx, unit)?;
     let source = unit
         .target
         .src_path()

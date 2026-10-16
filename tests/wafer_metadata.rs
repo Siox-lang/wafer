@@ -311,7 +311,7 @@ fn cargo_reference_still_builds_and_runs_through_the_shared_platform_resolver() 
     write(
         root,
         "dep/src/lib.rs",
-        "/// Returns seven.\n/// ```\n/// assert_eq!(vendor::answer(), 7);\n/// ```\n#[cfg(helper_build)]\npub fn answer() -> u8 { 7 }\n",
+        "/// Returns seven.\n/// ```\n/// assert_eq!(vendor::answer(), 7);\n/// ```\n#[cfg(helper_build)]\npub fn answer() -> u8 { 7 }\n#[test]\nfn unit_answer() { println!(\"rust libtest passthrough\"); assert_eq!(answer(), 7); }\n",
     );
     write(
         root,
@@ -333,6 +333,7 @@ fn cargo_reference_still_builds_and_runs_through_the_shared_platform_resolver() 
     );
     let timing =
         std::fs::read_to_string(root.join("target/cargo-timings/cargo-timing.html")).unwrap();
+    assert!(String::from_utf8_lossy(&built.stderr).contains("no edition set"));
     assert!(timing.contains("Cargo Build Timings") && timing.contains("<td>rustc:</td>"));
     assert!(!timing.contains("Wafer Build Timings") && !timing.contains("<td>sioxc:</td>"));
     let ran = Command::new(root.join(format!(
@@ -349,6 +350,31 @@ fn cargo_reference_still_builds_and_runs_through_the_shared_platform_resolver() 
         String::from_utf8_lossy(&ran.stderr)
     );
     assert!(!root.join("Wafer.lock").exists());
+    let unit_tests = command(
+        CARGO,
+        root,
+        &[
+            "test",
+            "--lib",
+            "--offline",
+            "--quiet",
+            "--manifest-path",
+            "dep/Cargo.toml",
+            "--",
+            "--nocapture",
+        ],
+    )
+    .env("PATH", &path)
+    .output()
+    .unwrap();
+    assert!(
+        unit_tests.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&unit_tests.stdout),
+        String::from_utf8_lossy(&unit_tests.stderr)
+    );
+    let output = String::from_utf8(unit_tests.stdout).unwrap();
+    assert!(output.contains("1 passed") && output.contains("rust libtest passthrough"));
     let rustdoc = std::path::PathBuf::from(tool("WAFER_TEST_RUSTC"))
         .with_file_name(format!("rustdoc{}", std::env::consts::EXE_SUFFIX));
     let docs = command(

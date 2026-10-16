@@ -46,7 +46,8 @@ use crate::core::compiler::unit_dependencies::build_unit_dependencies;
 use crate::core::compiler::unit_graph::{self, UnitDep, UnitGraph};
 use crate::core::compiler::{BuildConfig, BuildContext, BuildRunner, Compilation};
 use crate::core::compiler::{
-    CompileKind, CompileTarget, RustcTargetData, SioxcTargetData, Unit, UnitTargetData,
+    CompileKind, CompileTarget, CompilerBackend, RustcTargetData, SioxcTargetData, Unit,
+    UnitTargetData,
 };
 use crate::core::compiler::{CrateType, TargetInfo, apply_env_config, standard_lib};
 use crate::core::compiler::{DefaultExecutor, Executor, UnitInterner};
@@ -157,8 +158,20 @@ pub fn compile_ws<'a>(
     options: &CompileOptions,
     exec: &Arc<dyn Executor>,
 ) -> CargoResult<Compilation<'a>> {
+    if ws.gctx().is_wafer() {
+        compile_ws_with_data::<SioxcTargetData>(ws, options, exec)
+    } else {
+        compile_ws_with_data::<RustcTargetData<'a>>(ws, options, exec)
+    }
+}
+
+fn compile_ws_with_data<'gctx, T: PlanningTargetData<'gctx> + CompilerBackend<'gctx>>(
+    ws: &Workspace<'gctx>,
+    options: &CompileOptions,
+    exec: &Arc<dyn Executor>,
+) -> CargoResult<Compilation<'gctx>> {
     let interner = UnitInterner::new();
-    let bcx = create_bcx(ws, options, &interner)?;
+    let bcx = create_bcx_with_data::<T>(ws, options, &interner)?;
     if options.build_config.unit_graph {
         unit_graph::emit_serialized_unit_graph(&bcx.roots, &bcx.unit_graph, ws.gctx())?;
         return Compilation::new(&bcx);
@@ -220,34 +233,20 @@ pub fn create_bcx<'a, 'gctx>(
     create_bcx_with_data::<RustcTargetData<'gctx>>(ws, options, interner)
 }
 
-/// Prepare Sioxc units through the same planner; the Rust-only runner cannot consume this context.
+/// Prepare Sioxc units through the planner used by the public workspace compile entry.
 pub fn create_sioxc_bcx<'a, 'gctx>(
     ws: &'a Workspace<'gctx>,
     options: &'a CompileOptions,
     interner: &'a UnitInterner,
 ) -> CargoResult<BuildContext<'a, 'gctx, SioxcTargetData>> {
-    if !ws.gctx().is_wafer() {
-        anyhow::bail!("Sioxc planning requires a Wafer workspace");
-    }
-    if !matches!(
-        options.build_config.intent,
-        UserIntent::Build | UserIntent::Check { test: false }
-    ) || ws.gctx().cli_unstable().build_std.is_some()
-        || options.target_rustc_args.is_some()
-        || options.target_rustdoc_args.is_some()
-        || options.target_rustc_crate_types.is_some()
-        || options.rustdoc_document_private_items
-        || options.honor_rust_version.is_some()
-    {
-        anyhow::bail!(
-            "Sioxc build-context planning does not support Rust compiler, documentation, standard-library or test options"
-        );
-    }
     create_bcx_with_data::<SioxcTargetData>(ws, options, interner)
 }
 
 /// Rust standard-library planning is an optional capability, not a fabricated Sioxc sysroot.
 trait PlanningTargetData<'gctx>: UnitTargetData + Sized {
+    fn validate_options(_ws: &Workspace<'gctx>, _options: &CompileOptions) -> CargoResult<()> {
+        Ok(())
+    }
     fn new(ws: &Workspace<'gctx>, kinds: &[CompileKind]) -> CargoResult<Self>;
     fn rust_data(&mut self) -> Option<&mut RustcTargetData<'gctx>>;
 }
@@ -262,6 +261,25 @@ impl<'gctx> PlanningTargetData<'gctx> for RustcTargetData<'gctx> {
 }
 
 impl<'gctx> PlanningTargetData<'gctx> for SioxcTargetData {
+    fn validate_options(ws: &Workspace<'gctx>, options: &CompileOptions) -> CargoResult<()> {
+        anyhow::ensure!(
+            ws.gctx().is_wafer(),
+            "Sioxc planning requires a Wafer workspace"
+        );
+        anyhow::ensure!(
+            matches!(
+                options.build_config.intent,
+                UserIntent::Build | UserIntent::Test | UserIntent::Check { test: false }
+            ) && ws.gctx().cli_unstable().build_std.is_none()
+                && options.target_rustc_args.is_none()
+                && options.target_rustdoc_args.is_none()
+                && options.target_rustc_crate_types.is_none()
+                && !options.rustdoc_document_private_items
+                && options.honor_rust_version.is_none(),
+            "Sioxc build-context planning does not support Rust compiler, documentation, standard-library or test-check options"
+        );
+        Ok(())
+    }
     fn new(ws: &Workspace<'gctx>, kinds: &[CompileKind]) -> CargoResult<Self> {
         SioxcTargetData::new(ws, kinds)
     }
@@ -275,6 +293,7 @@ fn create_bcx_with_data<'a, 'gctx, TargetData: PlanningTargetData<'gctx>>(
     options: &'a CompileOptions,
     interner: &'a UnitInterner,
 ) -> CargoResult<BuildContext<'a, 'gctx, TargetData>> {
+    TargetData::validate_options(ws, options)?;
     let CompileOptions {
         ref build_config,
         ref spec,

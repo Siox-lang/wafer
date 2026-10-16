@@ -903,3 +903,116 @@ the pending native input/cache and compiled-library contracts; remaining
 profiles/JSON/test batching, registry/publishing and platform acceptance are not
 done. Compiler/corpus WIP retains its separate green-gate restriction. No new
 dependencies, compiler/LLVM edits or push. Preserve main and other worktrees.
+
+## 2026-10-16 — Codex: one public workspace compile/test pipeline
+
+Own ops::cargo_compile workspace compiler dispatch and shared context validation,
+native root test planning, removal of build's manual unit-graph orchestration,
+and the Rust-only quiet harness flag in cargo_test. Reuse the existing planner,
+runner, executor and test loop; do not create a native-only package pipeline.
+Actual native acceptance will exercise public compile/compile_with_exec and
+run_tests, including batch/filter/list/wave output, fresh skips, fail-fast and
+no-fail-fast, with Rust tools unavailable. Preserve actual Rust build/doctest
+behavior. CLI native execution remains gated on the outstanding complete cache/
+library contracts; unsupported modes must still fail explicitly. No compiler,
+LLVM/runtime or corpus edits, dependencies or push.
+
+Focused907076 failed101 on an enum-variant typo, corrected before908666 (which
+exited75 without running; confirmed live Claude release build911904). After that
+peer finished, focused915389 ran: object/public freshness passes; test fixture
+hit the known library boundary (the integration test requires a regular library
+object, whose source has multiple structural roots), and warning-policy rejection
+occurred after layout creation. Do not skip dependency edges or pretend object
+output is reusable library metadata. Use independent workspace lib/integration
+test targets for the native test-executor acceptance, retaining batch/filter/
+failure assertions; full dependent-library execution remains explicitly pending.
+Extend ownership to BuildRunner::new/backend preflight: move existing native
+work validation ahead of layout creation rather than duplicate a new warning
+policy check in workspace orchestration. Preserve Rust preparation ordering.
+
+Retry928596 exited75 before running; confirmed live peer922866 now owns full
+siox-conv CI (actual process observed in cargo test). Wait for that PID instead
+of retrying while it is live. The moved native validation now runs from runner
+construction, with no duplicate backend prepare pass; the existing unsupported-
+profile regression uses public compile_with_exec so earlier rejection is tested
+without weakening it. Also keep Rust's --nocapture recovery hint Rust-only:
+native runtime output is already uncaptured and has no such harness flag.
+No native compile/test result for this corrected source is claimed yet.
+
+Read-only review while peer922866 is live found a false-green boundary: the
+current native harness treats an unknown first argument as a substring filter,
+so Rust-only --nocapture/--ignored could silently run zero entities. Extend the
+owned cargo_test change with a small native argument preflight (documented
+filter/list/output forms only), before any compilation. Keep Rust passthrough
+untouched. Add pure argument tests and an actual public-API rejection assertion.
+This is native process-interface validation, not another language/test runner;
+the compiler's harness still owns selection, execution and wave generation.
+
+Corrected workspace/public-test and native-argument sources are ready for focused
+verification, then the full fork gate (expected182 library +31 integrations,
+subject to actual results). Neither corrected tests nor the new argument test
+has run yet. Source is frozen; no own verifier/waiter is live. Peer922866 is
+confirmed alive in full CI's bitpack test stage; monitor that exact PID and
+authoritative lock state before launching the normal guarded-run focused gate:
+`cargo test --locked -p cargo --lib public_workspace -- --include-ignored`,
+the native_harness_args unit test and wafer_metadata integrations, with the
+same actual compiler/std/Rust1.90 environment as prior gates. Do not infer green
+from source inspection or exit75, bypass locks or commit this WIP. No push.
+
+Peer922866 advanced through default corpus and is live in its final bitpack
+corpus. Extend acceptance (still no own verifier running): own the existing
+wafer_metadata Rust reference fixture to add a real Rust unit test with quiet
+tool output and --nocapture, alongside its build-script/doctest/timing checks.
+Also add a non-opt-in public native argument regression with unavailable tools,
+invalid source and no lockfile/layout side effects, proving rejection actually
+precedes compiler lookup rather than relying only on the private validator.
+No production scope changes, fake tool scripts, compiler edits or push.
+
+Peer922866 finished CI_EXIT=0 and released the lock. Focused1018042 failed101
+on the remaining prepare() call to the refactored validation helper; updated its
+context argument (preserving defensive validation at work preparation).
+Focused1021262 passed object/preflight cases but the test fixture selected
+Packages(empty), which requires a current package rather than a virtual
+workspace; set its explicit Packages::Default selection, matching the CLI.
+Focused siox-job-3000-1792135692135234778-1026138.service completed
+exited/success/0, peak1350897664 bytes. All3 public native API tests,2 argument
+tests and6 metadata/reference integrations pass, including real native batches,
+quiet-mode VCD, fail-fast/no-fail-fast and Rust quiet/--nocapture passthrough.
+
+One directly observed manifest leak remains before the final gate: shared
+ws.emit_warnings emits Cargo's missing-Rust-edition warning for Siox manifests.
+Own the existing edition-warning condition in util/toml/mod.rs; suppress only
+that Rust-only warning for Wafer, without inventing a Siox edition. Assert the
+stored Wafer warnings omit it and reference Cargo still emits it. Keep all
+other manifest validation/warnings intact; then run the complete fork gate.
+
+Full1033647 completed failed101, peak1128587264 bytes:182 library tests passed,
+one old LTO regression failed on error precedence. Its release profile requested
+both unsupported optimization/debug defaults and LTO; the new early native
+validation correctly reports the profile first. Own the fixture in
+build_runner/tests.rs: explicitly request opt-level0/full debug in its release
+LTO case so it still independently proves LTO rejection and zero layout side
+effects, rather than changing the expected error or weakening either guard.
+Then repeat the full gate; all corrected public API cases already pass here.
+
+Final siox-job-3000-1792135977486297790-1042886.service completed
+exited/success/0, peak1199460352 bytes. All214 selected Rust tests pass
+(183 library plus31 integrations, excluding child native/doctest results from
+that count). Actual native public API batches, independent workspace library/
+integration targets, listing/filtering, quiet-mode VCD, no-run, freshness,
+fail-fast/no-fail-fast and pre-lookup argument rejection pass. Native unsupported
+profiles/warning policies/LTO still fail before layout creation. Actual Rust
+native build, build script, quiet/--nocapture unit test, doctest and timing report
+pass. Wafer's stored warnings omit missing-Rust-edition while reference Cargo
+still emits it. Formatting/strict relevant-target Clippy pass; AST8895/20336.
+No memory/resource limits were raised or peer work interrupted.
+
+Only docs/evidence follow the accepted executable state. Completion estimate62%
+of Cargo-based Wafer integration. Public workspace compile and test execution
+now use the same pipeline, not manual native orchestration or fabricated Rust
+tools/metadata. CLI build/check/test remain gated; ordinary objects are not
+reusable multi-entity library archives. Compiler-owned external-input/tool/library
+cache identity, portable compiled libraries/import/linking, remaining profiles/
+structured diagnostics/harness options, registry/publishing and platform
+acceptance remain unfinished. Compiler/corpus WIP keeps its separate full green
+gate. No dependencies, compiler/LLVM/runtime edits or push; preserve main.

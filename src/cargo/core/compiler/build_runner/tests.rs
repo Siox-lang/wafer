@@ -151,7 +151,11 @@ fn shared_runner_rejects_unsupported_sioxc_artifacts_and_lto_before_build_layout
     for (mode, profile) in [
         (CompileMode::Check { test: false }, ""),
         (CompileMode::Doc, ""),
-        (CompileMode::Build, "[profile.release]\nlto=true\n"),
+        // Isolate LTO from the other unsupported release optimization/debug settings.
+        (
+            CompileMode::Build,
+            "[profile.release]\nopt-level=0\ndebug=true\nlto=true\n",
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();

@@ -99,7 +99,7 @@ impl<'a, 'gctx, T: UnitTargetData> BuildRunner<'a, 'gctx, T> {
         if matches!(bcx.target_data.compiler(), CompilerRef::Sioxc(_)) {
             for unit in bcx.unit_graph.keys() {
                 CompilationFiles::validate_unit(bcx, unit)?;
-                super::sioxc::validate_flags(&unit.rustflags, unit.mode)?;
+                super::sioxc::validate(bcx, unit)?;
             }
         }
         // Load up the jobserver that we'll use to manage our parallelism. This

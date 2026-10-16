@@ -6,7 +6,7 @@ use crate::core::Workspace;
 use crate::core::compiler::UserIntent;
 use crate::core::compiler::rustdoc::RustdocScrapeExamples;
 use crate::core::compiler::unit_dependencies::IsArtifact;
-use crate::core::compiler::{CompileKind, CompileMode, Unit};
+use crate::core::compiler::{CompileKind, CompileMode, CompilerRef, Unit};
 // Modified for Wafer: plan units from compiler options, not Rust-only target info.
 use crate::core::compiler::{UnitInterner, UnitTargetData};
 use crate::core::dependency::DepKind;
@@ -390,7 +390,9 @@ impl<'a> UnitGenerator<'a, '_> {
                         requires_features: !required_features_filterable,
                         mode: to_compile_mode(self.intent),
                     }));
-                    if matches!(self.intent, UserIntent::Test) {
+                    if matches!(self.intent, UserIntent::Test)
+                        && matches!(self.target_data.compiler(), CompilerRef::Rust(_))
+                    {
                         if let Some(t) = pkg
                             .targets()
                             .iter()

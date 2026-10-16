@@ -1,4 +1,5 @@
 use crate::core::compiler::{Compilation, CompileKind, Doctest, Unit, UnitHash, UnitOutput};
+// Modified for Wafer: the shared native test loop must not send Rust libtest flags.
 use crate::core::profiles::PanicStrategy;
 use crate::core::shell::ColorChoice;
 use crate::core::shell::Verbosity;
@@ -65,6 +66,9 @@ impl UnitTestError {
 /// On error, the returned [`CliError`] will have the appropriate process exit
 /// code that Cargo should use.
 pub fn run_tests(ws: &Workspace<'_>, options: &TestOptions, test_args: &[&str]) -> CliResult {
+    if ws.gctx().is_wafer() {
+        validate_native_test_args(test_args)?;
+    }
     let compilation = compile_tests(ws, options)?;
 
     if options.no_run {
@@ -78,6 +82,37 @@ pub fn run_tests(ws: &Workspace<'_>, options: &TestOptions, test_args: &[&str]) 
     let doctest_errors = run_doc_tests(ws, options, test_args, &compilation)?;
     errors.extend(doctest_errors);
     no_fail_fast_err(ws, &options.compile_opts, &errors)
+}
+
+fn validate_native_test_args(args: &[&str]) -> CargoResult<()> {
+    let mut args = args.iter().copied();
+    let mut filter = false;
+    while let Some(arg) = args.next() {
+        match arg {
+            "--list" => {}
+            "-o" | "--output" => {
+                anyhow::ensure!(
+                    args.next().is_some_and(|path| !path.is_empty()),
+                    "native test argument {arg} requires a non-empty path"
+                );
+            }
+            arg if arg.starts_with("--output=") || (arg.starts_with("-o") && arg.len() > 2) => {
+                anyhow::ensure!(
+                    arg != "--output=",
+                    "native test argument --output requires a non-empty path"
+                );
+            }
+            // Unknown flags otherwise become filters in the current native harness.
+            arg if arg.starts_with('-') => anyhow::bail!(
+                "unsupported native test harness argument {arg:?}; use a name filter, --list or -o/--output"
+            ),
+            _ => {
+                anyhow::ensure!(!filter, "native test harness accepts only one name filter");
+                filter = true;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Compiles and runs benchmarks.
@@ -354,7 +389,7 @@ fn cmd_builds(
 
     let mut cmd = compilation.target_process(path, unit.kind, &unit.pkg, script_metas)?;
     cmd.args(test_args);
-    if unit.target.harness() && gctx.shell().verbosity() == Verbosity::Quiet {
+    if unit.target.harness() && gctx.shell().verbosity() == Verbosity::Quiet && !gctx.is_wafer() {
         cmd.arg("--quiet");
     }
 
@@ -429,9 +464,97 @@ fn report_test_error(
     let harness: bool = unit_err.unit.target.harness();
     let nocapture: bool = test_args.contains(&"--nocapture");
 
-    if !is_simple && executed && harness && !nocapture {
+    if !is_simple && executed && harness && !nocapture && !ws.gctx().is_wafer() {
         drop(ws.gctx().shell().note(
             "test exited abnormally; to see the full output pass --nocapture to the harness.",
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_harness_args_reject_false_green_rust_flags_without_reinterpreting_paths() {
+        for args in [
+            vec![],
+            vec!["api::Pass"],
+            vec!["--list", "api::Pass"],
+            vec!["api::Pass", "--output", "a b.vcd"],
+            vec!["-o--list", "--output=wave.fst"],
+            vec!["-o", "--list"],
+        ] {
+            validate_native_test_args(&args).unwrap();
+        }
+        for args in [
+            vec!["--nocapture"],
+            vec!["--ignored"],
+            vec!["--exact", "api::Pass"],
+            vec!["--test-threads=2"],
+            vec!["first", "second"],
+            vec!["--output"],
+            vec!["--output="],
+            vec!["--output", ""],
+            vec!["-o"],
+        ] {
+            assert!(validate_native_test_args(&args).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn native_harness_args_fail_before_compiler_lookup_or_project_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("Wafer.toml"),
+            "[package]\nname='device'\nversion='1.0.0'\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("src/lib.siox"),
+            "invalid source; must not compile",
+        )
+        .unwrap();
+        let mut context =
+            GlobalContext::new_wafer(crate::core::Shell::new(), root.into(), root.join("home"));
+        context.set_search_stop_path(root);
+        context.set_env(
+            [
+                ("SIOXC".into(), "must-not-run-sioxc".into()),
+                ("RUSTC".into(), "must-not-run-rustc".into()),
+            ]
+            .into(),
+        );
+        let ws = Workspace::new(&root.join("Wafer.toml"), &context).unwrap();
+        assert!(
+            ws.current()
+                .unwrap()
+                .manifest()
+                .warnings()
+                .warnings()
+                .iter()
+                .all(|warning| !warning.message.contains("no edition set"))
+        );
+        let options = TestOptions {
+            compile_opts: ops::CompileOptions::new(
+                &context,
+                crate::core::compiler::UserIntent::Test,
+            )
+            .unwrap(),
+            no_run: false,
+            no_fail_fast: false,
+        };
+        let error = run_tests(&ws, &options, &["--nocapture"]).err().unwrap();
+        assert!(
+            error
+                .error
+                .unwrap()
+                .to_string()
+                .contains("unsupported native test harness argument")
+        );
+        assert!(!root.join("target").exists());
+        assert!(!root.join("Wafer.lock").exists());
     }
 }
