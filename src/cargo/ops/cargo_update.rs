@@ -1,4 +1,6 @@
 use crate::core::Registry as _;
+
+// Modified for Wafer: shared first-lock dry runs must not write a lockfile.
 use crate::core::dependency::Dependency;
 use crate::core::registry::PackageRegistry;
 use crate::core::resolver::features::{CliFeatures, HasDevUnits};
@@ -72,11 +74,10 @@ pub fn update_lockfile(ws: &Workspace<'_>, opts: &UpdateOptions<'_>) -> CargoRes
         Some(resolve) => resolve,
         None => {
             match opts.precise {
-                None => return generate_lockfile(ws),
+                None if !opts.dry_run => return generate_lockfile(ws),
 
-                // Precise option specified, so calculate a previous_resolve required
-                // by precise package update later.
-                Some(_) => {
+                // Precise updates and dry runs need an in-memory previous resolution.
+                _ => {
                     let mut registry = ws.package_registry()?;
                     ops::resolve_with_previous(
                         &mut registry,
@@ -688,7 +689,7 @@ fn print_lockfile_updates(
         }
     }
 
-    if ws.gctx().shell().verbosity() == Verbosity::Verbose {
+    if ws.gctx().shell().verbosity() == Verbosity::Verbose && !ws.gctx().is_wafer() {
         ws.gctx().shell().note(
             "to see how you depend on a package, run `cargo tree --invert --package <dep>@<ver>`",
         )?;

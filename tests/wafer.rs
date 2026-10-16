@@ -59,13 +59,15 @@ fn wafer_bootstrap_brands_and_rejects_unadapted_operations_before_side_effects()
     assert!(help.contains("Cargo-based Siox") && help.contains("metadata --no-deps"));
     assert!(!help.contains("Rust's package manager"));
     let list = success(cli(WAFER, dir.path(), &["--list"]));
-    assert!(list.contains("locate-project") && !list.contains("publish"));
+    assert!(
+        list.contains("locate-project") && list.contains("update") && !list.contains("publish")
+    );
     for args in [
         vec!["build"],
         vec!["check"],
         vec!["test"],
         vec!["fetch"],
-        vec!["update"],
+        vec!["update", "--breaking"],
         vec!["tree"],
         vec!["clean"],
         vec!["new", "not-created"],

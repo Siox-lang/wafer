@@ -6,6 +6,9 @@
 - [x] Isolate Wafer home/project config and typed configuration environment keys.
 - [x] Resolve explicit path/Git dependencies into Wafer.lock using Cargo's resolver/cache/encoder;
   honor offline/locked/frozen and reject registry access before connections.
+- [x] Enable path/Git `wafer update` through Cargo's existing update implementation;
+  verify selective/recursive/exact-revision/workspace changes, first-lock dry runs,
+  offline/locked behavior and manifest/lockfile isolation against reference Cargo.
 - [x] Produce full metadata through Cargo's existing graph/feature resolver using
   actual Sioxc host facts; conservatively reuse path/Git lock resolutions.
 - [x] Select source/freshness inputs through Cargo's existing filesystem/Git walker
@@ -54,7 +57,7 @@
 This is a new integration effort, not the earlier standalone Wafer's60% estimate.
 Copying upstream functionality does not prove it works with Siox.
 
-Verified adapter: 23 executable CLI/Git/metadata/planning tests, four source-tracking
+Verified adapter: 25 executable CLI/Git/metadata/planning tests, four source-tracking
 regressions for both tools, two actual Sioxc toolchain integrations,
 178 library tests (143 upstream, native selection/planning/dep-info/process/artifacts/runner/fingerprints/scheduling/work/environment/aggregate output explicitly enabled), formatting
 and strict relevant-target Clippy, including a real Cargo reference native build.

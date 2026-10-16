@@ -7,8 +7,9 @@ The Rust build package/library remain named cargo to keep upstream integration
 and its locked dependency graph intact. The new executable is named wafer.
 
 Siox projects use Wafer.toml and library names directly as namespaces. Bootstrap
-commands are `wafer locate-project`, `wafer metadata --format-version 1`
-and `wafer generate-lockfile`. Explicit planning is available with
+commands are `wafer locate-project`, `wafer metadata --format-version 1`,
+`wafer generate-lockfile` and `wafer update` (path/Git lockfile updates only).
+Explicit planning is available with
 `wafer build --unit-graph -Zunstable-options`, retaining Cargo's unstable-channel
 gate; it does not compile source or produce build artifacts.
 Source targets follow Cargo's layout with `.siox` instead of `.rs`: `src/lib.siox`,
@@ -62,8 +63,19 @@ calculation, comparison and fresh/dirty job preparation. Actual native acceptanc
 covers source changes, missing outputs/sidecars, corrupt records and invalidation
 of an old fingerprint before a dirty job. This is API-level freshness support,
 not an enabled Siox build command. The existing job queue now accepts native
-runner state and native work preparation; packaging and update/fetch remain unadapted.
+runner state and native work preparation; packaging and fetch remain unadapted.
 Sioxc sidecars do not provide checksum records, so checksum-freshness is rejected.
+
+`wafer update` uses Cargo's existing update resolver and lockfile writer. Package
+selection (`SPEC` or `-p`), `--precise` Git revisions, `--recursive`, `--workspace`,
+`--offline`, `--locked` and `--frozen` retain the shared Cargo behavior. Targeted
+Git updates can refresh transitive Git sources, while unrelated root dependencies
+stay pinned. `--dry-run` may populate the Git cache but does not write the project
+lockfile, including when none exists. These operations need no compiler and do
+not edit manifests or a neighboring Cargo.lock. Registry requests are rejected
+before connection; `--breaking` manifest upgrades remain explicitly unsupported.
+Paired executable tests compare real revisions and lockfile contents against the
+reference Cargo executable, including failures and unavailable-source offline reuse.
 
 The compiler adapter API selects `SIOXC`, then `build.sioxc` (including
 `WAFER_BUILD_SIOXC`), then `sioxc` on PATH. It queries Sioxc's own verbose
@@ -177,7 +189,7 @@ Shared compile-entry/flag/output acceptance uses them too:
 `cargo test -p cargo --lib compiler::sioxc::tests -- --include-ignored`.
 The aggregate-output acceptance in that group also requires actual GNU Make.
 
-Adapter validation: 23 executable CLI/Git/metadata/planning tests, four source-tracking
+Adapter validation: 25 executable CLI/Git/metadata/planning tests, four source-tracking
 regressions covering both tools, two actual Sioxc toolchain integration
 tests and 178 library tests (including 143 upstream Cargo tests and the explicitly
 enabled native compiler-selection, shared-planning, process-setup, artifact, runner,

@@ -1,5 +1,7 @@
 use crate::command_prelude::*;
 
+// Modified for Wafer: lockfile updates reuse Cargo; manifest/registry upgrades stay gated.
+
 use anyhow::anyhow;
 use cargo::ops::{self, UpdateOptions};
 use cargo::util::print_available_packages;
@@ -60,6 +62,11 @@ pub fn cli() -> Command {
 }
 
 pub fn exec(gctx: &mut GlobalContext, args: &ArgMatches) -> CliResult {
+    if gctx.is_wafer() && args.flag("breaking") {
+        return Err(anyhow!(
+            "Wafer's manifest/registry upgrade adapter is not implemented; update currently changes only path/Git lockfile resolutions"
+        ).into());
+    }
     let mut ws = args.workspace(gctx)?;
 
     if args.is_present_with_zero_values("package") {

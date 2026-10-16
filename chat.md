@@ -846,3 +846,60 @@ test batching and registry/platform acceptance remain. CLI builds stay disabled;
 compiler/corpus WIP remains local under its separate gate. No dependencies,
 LLVM edits or push; previous three verified commits were pushed on explicit
 request, while this new milestone is local until a new push request.
+
+## 2026-10-16 — Codex: shared dependency update command
+
+Own CLI update gating/help, update command validation, the existing cargo_update
+missing-lock dry-run branch and resolver regression coverage in wafer_lockfile.
+Enable only Cargo's shared path/Git lockfile update, not manifest upgrades,
+registry access or native build execution. Preserve Cargo.lock/Wafer.lock
+isolation; verify real Git commits, selective/recursive/precise/workspace updates,
+dry-run and offline/locked behavior against the reference Cargo executable.
+Compiler binaries are deliberately unavailable in these resolver-only fixtures;
+there will be no fabricated compiler responses. Keep LLVM/compiler/corpus and
+other worktrees untouched, reuse existing helpers, no dependencies or push.
+
+Initial update gates845289/851291 failed101 compiling new test/CLI boundary
+types; fixed repository-handle conversion and CliError conversion. Gate855879
+passed178 library tests and the other invoked groups, then failed one new
+update assertion: Cargo can report a successful unchanged resolution for a
+code-only same-version Git change under --locked. Make the selected dependency
+also advance its package version so the denial test necessarily changes package
+identity; retain code-only Git changes for the unselected/transitive sources.
+No lockfile protections or native/compiler behavior are changed for this test.
+
+Gate865113 and focused872672 pinpointed the remaining test assumption: targeted
+Git parent updates can refresh their transitive Git source, while unrelated root
+dependencies stay pinned. Both reference Cargo and Wafer produce that same
+resolution; upstream tests/testsuite/git.rs also explicitly expects a transitive
+Git update without --recursive. Keep that behavior, assert the unrelated root's
+old revision, and add a precise transitive downgrade before the recursive update
+so recursive refresh is still independently verified. Preserve the golden paired
+lockfile comparisons and all dry-run/locked/source-isolation assertions.
+
+Focused875152 completed exited/success/0, peak184827904 bytes: all8 lockfile
+tests pass, including the added exact transitive downgrade and recursive refresh.
+Final complete gate siox-job-3000-1792133438937600269-876420.service completed
+exited/success/0, peak666148864 bytes (warm caches). All209 selected Rust tests
+pass:178 library and31 integrations; child native/doctest results not double
+counted. Actual Sioxc/std/native/Make and reference Cargo build-script/doctest/
+timing acceptance remain green. Formatting and strict relevant-target Clippy
+pass; AST update remains8886 nodes/20311 edges. No resource limits were raised.
+
+Wafer update is now enabled for path/Git lockfile resolution, through the same
+Cargo UpdateOptions/resolver/Git/cache/writer. Real paired executable tests cover
+workspace-only changes, selective updates and unrelated pins, exact parent and
+transitive downgrades, recursive/global updates, first-lock plain/precise dry
+runs, locked failures, invalid packages/revisions, offline frozen cache reuse,
+registry rejection before TCP connection, and both manifest/lockfile domains.
+The shared first-lock dry-run fix also applies to reference Cargo. No compiler
+responses are fabricated; resolver fixtures have unavailable compilers and
+deliberately invalid source, and never create a target directory. Wafer verbose
+output no longer suggests the unsupported Cargo tree command.
+
+Only docs/evidence follow this accepted executable state. Completion estimate58%
+of Cargo-based Wafer integration. CLI native build/check/test remain gated on
+the pending native input/cache and compiled-library contracts; remaining
+profiles/JSON/test batching, registry/publishing and platform acceptance are not
+done. Compiler/corpus WIP retains its separate green-gate restriction. No new
+dependencies, compiler/LLVM edits or push. Preserve main and other worktrees.
