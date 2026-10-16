@@ -76,15 +76,25 @@ impl Sioxc {
     /// Ask this compiler which driver the unit will use; never guess its tool name.
     pub(crate) fn linker_fingerprint(&self, template: &ProcessBuilder) -> CargoResult<u64> {
         let mut command = template.clone();
-        command.program(&self.path).arg("--print=linker");
-        let reported = output(&command).context("failed to query Sioxc native linker driver")?;
-        let path = Path::new(single_line(&reported, "native linker driver")?);
+        command.program(&self.path).arg("--print=linker,linker-env");
+        let reported = output(&command).context("failed to query Sioxc native link inputs")?;
+        let report = reported
+            .strip_suffix('\n')
+            .context("incomplete Sioxc native link-input query")?;
+        let (path, names) = report
+            .split_once('\n')
+            .context("missing Sioxc linker environment declaration")?;
+        let path = Path::new(single_line(path, "native linker driver")?);
         anyhow::ensure!(
             path.is_absolute() && path.is_file(),
             "Sioxc returned a native linker driver that is not an absolute regular file: {path:?}"
         );
         let contents = Sha256::new().update_path(path)?.finish();
-        Ok(hash_u64((path, contents)))
+        let environment = environment_names(names)?
+            .into_iter()
+            .map(|name| (name, template.get_env(name)))
+            .collect::<Vec<_>>();
+        Ok(hash_u64((path, contents, environment)))
     }
 
     /// Ask the compiler for its filename without reading or compiling the input.
@@ -110,6 +120,25 @@ impl Sioxc {
         }
         Ok(filename.to_owned())
     }
+}
+
+fn environment_names(output: &str) -> CargoResult<std::collections::BTreeSet<&str>> {
+    let mut names = std::collections::BTreeSet::new();
+    for name in output.split('\n') {
+        let mut bytes = name.bytes();
+        anyhow::ensure!(
+            bytes
+                .next()
+                .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+                && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'),
+            "invalid Sioxc linker environment name: {name:?}"
+        );
+        anyhow::ensure!(
+            names.insert(name),
+            "duplicate Sioxc linker environment name: {name:?}"
+        );
+    }
+    Ok(names)
 }
 
 fn resolve_executable(command: &ProcessBuilder) -> CargoResult<PathBuf> {
@@ -196,6 +225,32 @@ fn parse_version(output: &str) -> CargoResult<(semver::Version, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linker_environment_declarations_are_unique_portable_names() {
+        assert_eq!(
+            environment_names("PATH\nHOME\n_UNDERSCORE2")
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["HOME", "PATH", "_UNDERSCORE2"]
+        );
+        for invalid in [
+            "",
+            "\n",
+            "PATH\n",
+            "PATH\nPATH",
+            "1BAD",
+            "A=B",
+            "A B",
+            "A\tB",
+            "A\r",
+            "A\0",
+            "naïve",
+        ] {
+            assert!(environment_names(invalid).is_err(), "{invalid:?}");
+        }
+    }
 
     #[test]
     fn version_parser_accepts_sioxc_and_rejects_other_or_inconsistent_tools() {

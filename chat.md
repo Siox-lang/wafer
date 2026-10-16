@@ -1148,3 +1148,36 @@ each invocation remain an assumption. Portable dependency library metadata/
 imports/linking, wider profiles/diagnostics/harness compatibility and registries
 remain unfinished. CLI builds stay gated. No compiler/LLVM/runtime semantics
 commit, memory-limit change or push.
+
+## 2026-10-16 — Codex: inherited tool-input environment in shared native cache
+
+Own util/sioxc.rs's native fingerprint query/parser and real compile tests.
+Ask the actual compiler for declared environment names, then hash effective
+unit-command values (including absent versus empty and configured overrides).
+Do not duplicate Clang/GNU variable names in Wafer or print/persist their raw
+values. Query this only for native test work; Rust/object behavior remains.
+Use isolated self-test subprocesses to change actual inherited LD_RUN_PATH
+without mutating the shared test process, and verify real ELF runpath/native
+output plus dirty/fresh counts. Preserve input source mtimes between cases.
+Keep all compiler source local until its full actual-checkout gate is green.
+No dependencies, LLVM/IR/runtime edits or push.
+
+Final inherited-environment gate2078860 completed exited/success/0,
+peak1612423168 bytes. All220 selected tests pass (188 library plus32
+integrations), including actual Sioxc/Rust reference acceptance, formatting and
+strict Clippy. Ten isolated native invocations observe dirty/fresh counts
+1,0,1,0,1,0,1,0,0,1 in one artifact slot without rewriting source: unset/empty,
+changed LD_RUN_PATH and inherited values masked by a forced override. Actual
+ELF runpaths and valid VCD are asserted. The query-name parser rejects malformed
+or duplicate declarations. AST7071/18107 refreshed. Compiler focused2072658
+passed23 selected checks per packing mode plus strict Clippy/fmt on2986aba;
+full actual-checkout compiler acceptance remains separate and unproven.
+
+Completion estimate66% of Cargo-based Wafer integration. Known inherited
+Clang/GNU link inputs now use the same per-unit fingerprint, without persisting
+plaintext values. Arbitrary wrappers/plugins, negative discovery/search paths,
+nested configs/responses, loaded shared libraries, fallback headers and other
+compiler inputs remain before complete native cache identity. Portable library
+metadata/imports/linking, profiles/diagnostics/harness compatibility and registry
+contracts remain unfinished; CLI execution stays gated. Compiler source remains
+local/uncommitted; no LLVM/IR/runtime edits, dependencies or push.

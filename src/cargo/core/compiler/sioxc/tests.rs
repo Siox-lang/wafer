@@ -794,3 +794,158 @@ fn public_workspace_compile_rejects_unmapped_native_warning_policy_before_layout
         assert!(!root.join("target/debug").exists());
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC, WAFER_TEST_STD and ELF readelf"]
+fn inherited_native_link_environment_invalidates_cache_with_effective_override_precedence() {
+    use std::process::Command;
+    // Re-enter this test in isolated processes; never mutate the shared test environment.
+    #[allow(clippy::disallowed_methods)]
+    let child_root = std::env::var_os("__WAFER_NATIVE_ENV_TEST_ROOT");
+    if let Some(root) = child_root {
+        let root = std::path::PathBuf::from(root);
+        let mut context = GlobalContext::new_wafer(Shell::new(), root.clone(), root.join("home"));
+        context.set_search_stop_path(&root);
+        context.set_env(
+            [
+                ("SIOXC".into(), tool("WAFER_TEST_SIOXC")),
+                (
+                    "WAFER_ENCODED_SIOXCFLAGS".into(),
+                    format!("--std\u{1f}{}\u{1f}-Awarnings", tool("WAFER_TEST_STD")),
+                ),
+                ("RUSTC".into(), "must-not-run-rustc".into()),
+            ]
+            .into(),
+        );
+        let ws = crate::core::Workspace::new(&root.join("Wafer.toml"), &context).unwrap();
+        let mut options = CompileOptions::new(&context, UserIntent::Test).unwrap();
+        options.build_config.jobs = 1;
+        let recorded = Arc::new(NativeExecutor::default());
+        let executor: Arc<dyn Executor> = recorded.clone();
+        let built = crate::ops::compile_with_exec(&ws, &options, &executor).unwrap();
+        let test = &built.tests[0];
+        built
+            .target_process(&test.path, test.unit.kind, &test.unit.pkg, None)
+            .unwrap()
+            .arg("-o")
+            .arg(root.join("environment.vcd"))
+            .exec()
+            .unwrap();
+        assert!(
+            fs::read_to_string(root.join("environment.vcd"))
+                .unwrap()
+                .contains("$enddefinitions $end")
+        );
+        fs::write(
+            root.join("result.json"),
+            serde_json::to_vec(&(recorded.invocations.lock().unwrap().len(), &test.path)).unwrap(),
+        )
+        .unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir(root.join(".wafer")).unwrap();
+    fs::write(
+        root.join("Wafer.toml"),
+        "[package]\nname='device'\nversion='1.0.0'\n[lib]\nname='chip'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/lib.siox"),
+        "module chip; #[test] entity Smoke {} impl Smoke { process { assert!(1 + 1 == 2); } }\n",
+    )
+    .unwrap();
+    let test_name = concat!(
+        module_path!(),
+        "::inherited_native_link_environment_invalidates_cache_with_effective_override_precedence"
+    )
+    .split_once("::")
+    .unwrap()
+    .1;
+    let rows = [
+        (None, None, 1, None),
+        (None, None, 0, None),
+        (Some(""), None, 1, None),
+        (Some(""), None, 0, None),
+        (
+            Some("/wafer-inherited-one"),
+            None,
+            1,
+            Some("/wafer-inherited-one"),
+        ),
+        (
+            Some("/wafer-inherited-one"),
+            None,
+            0,
+            Some("/wafer-inherited-one"),
+        ),
+        (
+            Some("/wafer-inherited-one"),
+            Some("/wafer-forced"),
+            1,
+            Some("/wafer-forced"),
+        ),
+        (
+            Some("/wafer-inherited-two"),
+            Some("/wafer-forced"),
+            0,
+            Some("/wafer-forced"),
+        ),
+        (None, Some("/wafer-forced"), 0, Some("/wafer-forced")),
+        (None, None, 1, None),
+    ];
+    let mut artifact = None;
+    for (inherited, forced, expected, runpath) in rows {
+        let config = forced
+            .map(|value| format!("[env]\nLD_RUN_PATH={{value={value:?},force=true}}\n"))
+            .unwrap_or_default();
+        fs::write(root.join(".wafer/config.toml"), config).unwrap();
+        let result = root.join("result.json");
+        if result.exists() {
+            fs::remove_file(&result).unwrap();
+        }
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", test_name, "--ignored", "--nocapture"])
+            .env("__WAFER_NATIVE_ENV_TEST_ROOT", root);
+        match inherited {
+            Some(value) => {
+                command.env("LD_RUN_PATH", value);
+            }
+            None => {
+                command.env_remove("LD_RUN_PATH");
+            }
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{inherited:?}/{forced:?}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let (count, path): (usize, std::path::PathBuf) =
+            serde_json::from_slice(&fs::read(result).unwrap()).unwrap();
+        assert_eq!(count, expected, "{inherited:?}/{forced:?}");
+        if let Some(previous) = artifact.replace(path.clone()) {
+            assert_eq!(previous, path);
+        }
+        let headers = Command::new("readelf")
+            .arg("-d")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(headers.status.success());
+        let headers = String::from_utf8(headers.stdout).unwrap();
+        if let Some(value) = runpath {
+            assert!(
+                headers.contains(value),
+                "actual ELF runpath was not configured: {headers}"
+            );
+        } else {
+            assert!(!headers.contains("/wafer-inherited") && !headers.contains("/wafer-forced"));
+        }
+    }
+}

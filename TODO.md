@@ -45,6 +45,9 @@
 - [x] Hash the compiler-reported native linker driver using the test unit's
   effective environment/cwd; verify changed real driver bytes invalidate the
   same cache slot despite identical size/mtime/version, then fresh skips.
+- [x] Hash compiler-declared inherited Clang/GNU link-environment inputs using
+  effective unit values, not a duplicated adapter list. Verify unset/empty,
+  forced override precedence, real ELF runpaths, fresh skips and native VCD.
 - [x] Feed actual native linker-read files and reported child tools/configs into
   the same sidecar/encoded cache. Reuse Cargo's SHA256/stale-file checks for
   those roles while keeping source mtime/Rust behavior; verify real copied
@@ -61,7 +64,7 @@
 - Complete native build-cache input tracking. Add compiler-owned execution inputs
   beyond the captured compiler/driver bytes, source/std sidecars and actual
   native link-file/tool/config records. Cover lookup-directory/negative inputs, nested response/config files,
-  inherited tool environment, loaded shared libraries and fallback headers
+  arbitrary wrapper/plugin environment, loaded shared libraries and fallback headers
   before enabling builds. Audit inherited immutable-source assumptions as well.
 - Map remaining native profiles/options and structured diagnostics; no rustc spoofing.
 - Compile/reuse Siox dependencies with version-isolated identities and metadata.
@@ -77,13 +80,13 @@ Copying upstream functionality does not prove it works with Siox.
 
 Verified adapter: 26 executable CLI/Git/metadata/planning/help tests, four source-tracking
 regressions for both tools, two actual Sioxc toolchain integrations,
-186 library tests (143 upstream, native selection/planning/dep-info/process/artifacts/runner/fingerprints/scheduling/work/environment/aggregate output/public workspace/test API/tool/config/library inputs explicitly enabled), formatting
+188 library tests (143 upstream, native selection/planning/dep-info/process/artifacts/runner/fingerprints/scheduling/work/environment/aggregate output/public workspace/test API/tool/config/library/environment inputs explicitly enabled), formatting
 and strict relevant-target Clippy, including a real Cargo reference native build.
 Native compilation is exercised through the shared API; CLI builds and compiled
 dependency libraries remain unsupported, not silently delegated to Rust. Compiler query
 changes remain local until its separate full corpus gate is green.
 
-Current adapter acceptance: 218 selected tests pass. Cleanup separately passed
+Current adapter acceptance: 220 selected tests pass. Cleanup separately passed
 its215 selected adapter tests plus seven mdman tests;
 manual regeneration is unchanged and strict Clippy includes both retained
 manual-tool crates. CI runs the self-contained subset plus the real Rust

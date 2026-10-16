@@ -95,8 +95,13 @@ environment/cwd and hash its absolute path and file bytes. Actual native
 acceptance changes a real driver without changing its size, mtime or version
 output, verifies a rebuild in the same cache slot, then fresh skips. Wafer does
 not guess a driver name or query it for object-only work. This needs the
-compiler-owned `--print=linker` extension; older interfaces fail explicitly for
-native test compilation rather than silently omitting the input.
+compiler-owned `--print=linker,linker-env` extension; older interfaces fail
+explicitly for native test compilation rather than silently omitting inputs.
+The compiler declares inherited link-environment names; Wafer hashes their
+effective unit-command values, distinguishing unset from empty and honoring
+configured overrides. Values are neither printed by the query nor stored as
+plaintext fingerprint records. This covers known Clang/GNU link inputs, not
+arbitrary wrapper/plugin environment contracts.
 Tracked native test work now also requires compiler-reported native link inputs:
 actual startup objects, linker scripts/libraries, Clang child executables and
 reported configurations. Their paths feed the same dependency rule/encoded
@@ -107,10 +112,10 @@ compiler-observed checksums; these cache snapshots assume stable external
 inputs during compilation. GNU-style dependency reports and LLVM's quoted
 verbose command format are recognized; unsupported reports and runtime-source
 fallback tracking fail explicitly rather than returning a partial cache key.
-Newly shadowing libraries/configs, nested response/config files, inherited tool
-environment, loaded shared libraries, fallback headers and remaining execution
-inputs still need integration
-before this can be treated as a complete native build-cache identity.
+Newly shadowing libraries/configs, nested response/config files, arbitrary
+wrapper/plugin environment, loaded shared libraries, fallback headers and
+remaining execution inputs still need integration before this can be treated
+as a complete native build-cache identity.
 Dependency filtering uses the execution host and its matching cfg facts, not
 LLVM's potentially different native design triple. This requires the new
 compiler-owned `-vV`/`--print` interface in the local `feat/toolchain-queries`
