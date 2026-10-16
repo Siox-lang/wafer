@@ -1181,3 +1181,50 @@ compiler inputs remain before complete native cache identity. Portable library
 metadata/imports/linking, profiles/diagnostics/harness compatibility and registry
 contracts remain unfinished; CLI execution stays gated. Compiler source remains
 local/uncommitted; no LLVM/IR/runtime edits, dependencies or push.
+
+## 2026-10-16 — Codex: Cargo-shared external command discovery for Wafer
+
+Own binary main/cli/help dispatch and executable integration regressions.
+Reuse Cargo's home-bin/PATH lookup, alias precedence, argument forwarding,
+exec/jobserver/exit behavior for wafer-* plugins. Set WAFER rather than CARGO;
+preserve inherited unrelated environment. Share supported builtin filtering
+between dispatch/list/help, reject unimplemented builtins and Rust scripts,
+and retain reference Cargo names/help/search hints. Do not contact registries
+or spoof a compiler. Verify real fixture plugin executables, precedence,
+aliases/help/list/errors and Cargo reference isolation. Compiler work remains
+fixed while its own queued checks wait; no dependencies, publishing or push.
+
+Dispatch and four executable integration tests are written; formatting/diff
+checks pass. Cover prefix/tool-env isolation, real home/PATH/custom-home
+selection, exact argv/cwd, exit23, verbose list selection, aliases/help,
+nonexecutables, unsupported builtin/plugin shadows, Rust-script rejection and
+live jobserver descriptor/FIFO inheritance for Cargo and Wafer. No compiler
+mock or registry contact. Do not claim these new tests pass yet: confirmed live
+peer2096586 holds the shared slot, and compiled-unit wrapper53659 is already
+queued first. Keep this fork work uncommitted until its own guarded gate runs.
+
+First gate2175978 failed during compilation, before tests: help's data helper
+returned CargoResult but now invokes a CliResult command. Preserve CliError in
+that helper instead of converting it to anyhow and losing plugin exit codes.
+Full retry2176719 completed exited/success/0, peak897105920 bytes; all224
+selected tests pass (188 library plus36 integrations), formatting and strict
+Clippy included. Four new executable regressions cover discovery, home/PATH
+ordering and custom home, non-UTF8/quoted argv, cwd/tool env, exit codes,
+aliases/plugin/builtin help, reserved builtin aliases, disabled Rust scripts,
+correct verbose paths and live inherited jobserver handles. Cargo reference
+manuals and actual native/compiler/cache acceptance remain green.
+
+Added an explicit failing plugin-help assertion for both tools after the full
+gate; supplemental2179990 completed exited/success/0, peak154091520: all16 CLI
+tests, formatting and strict relevant-target Clippy pass on final sources.
+AST7072/18110 refreshed; repeated update reports no changes. No compiler mocks,
+new dependencies, registry contact, native CLI-build enablement or push.
+
+Completion estimate67% of Cargo-based Wafer integration. External commands now
+share Cargo's implementation with Wafer-specific names and isolation. Complete
+native cache identity, checked compiled-library metadata/imports/linking,
+remaining profiles/diagnostics/harness options and registry contracts remain.
+Compiler type restoration separately passes its focused main2986aba gate,
+but the actual compiler corpus gate remains unproven/red; all compiler source
+stays local/uncommitted under the user's instruction. Full upstream suite and
+Windows/macOS acceptance are not claimed.

@@ -204,10 +204,18 @@ fn list_commands(gctx: &GlobalContext) -> BTreeMap<String, CommandInfo> {
     let mut commands = third_party_subcommands(gctx);
 
     for cmd in commands::builtin() {
+        if gctx.is_wafer() && !cli::wafer_builtin_supported(cmd.get_name()) {
+            commands.remove(cmd.get_name());
+            continue;
+        }
         commands.insert(
             cmd.get_name().to_string(),
             CommandInfo::BuiltIn {
-                about: cmd.get_about().map(|s| s.to_string()),
+                about: if gctx.is_wafer() && cmd.get_name() == "build" {
+                    Some("Plan units with --unit-graph -Zunstable-options (no compilation)".into())
+                } else {
+                    cmd.get_about().map(|s| s.to_string())
+                },
             },
         );
     }
@@ -215,6 +223,10 @@ fn list_commands(gctx: &GlobalContext) -> BTreeMap<String, CommandInfo> {
     // Add the builtin_aliases and them descriptions to the
     // `commands` `BTreeMap`.
     for command in &BUILTIN_ALIASES {
+        if gctx.is_wafer() && !cli::wafer_builtin_supported(command.1) {
+            commands.remove(command.0);
+            continue;
+        }
         commands.insert(
             command.0.to_string(),
             CommandInfo::BuiltIn {
@@ -231,7 +243,10 @@ fn list_commands(gctx: &GlobalContext) -> BTreeMap<String, CommandInfo> {
     commands.insert(
         "help".to_string(),
         CommandInfo::BuiltIn {
-            about: Some("Displays help for a cargo subcommand".to_string()),
+            about: Some(format!(
+                "Displays help for a {} subcommand",
+                gctx.tool_name()
+            )),
         },
     );
 
@@ -239,7 +254,7 @@ fn list_commands(gctx: &GlobalContext) -> BTreeMap<String, CommandInfo> {
 }
 
 fn third_party_subcommands(gctx: &GlobalContext) -> BTreeMap<String, CommandInfo> {
-    let prefix = "cargo-";
+    let prefix = format!("{}-", gctx.tool_name());
     let suffix = env::consts::EXE_SUFFIX;
     let mut commands = BTreeMap::new();
     for dir in search_directories(gctx) {
@@ -253,12 +268,15 @@ fn third_party_subcommands(gctx: &GlobalContext) -> BTreeMap<String, CommandInfo
                 continue;
             };
             let Some(name) = filename
-                .strip_prefix(prefix)
+                .strip_prefix(prefix.as_str())
                 .and_then(|s| s.strip_suffix(suffix))
             else {
                 continue;
             };
-            if is_executable(entry.path()) {
+            if gctx.is_wafer() && commands::run::is_manifest_command(name) {
+                continue;
+            }
+            if is_executable(entry.path()) && (!gctx.is_wafer() || !commands.contains_key(name)) {
                 commands.insert(
                     name.to_string(),
                     CommandInfo::External { path: path.clone() },
@@ -285,7 +303,7 @@ fn user_defined_aliases(gctx: &GlobalContext) -> BTreeMap<String, CommandInfo> {
 }
 
 fn find_external_subcommand(gctx: &GlobalContext, cmd: &str) -> Option<PathBuf> {
-    let command_exe = format!("cargo-{}{}", cmd, env::consts::EXE_SUFFIX);
+    let command_exe = format!("{}-{cmd}{}", gctx.tool_name(), env::consts::EXE_SUFFIX);
     search_directories(gctx)
         .iter()
         .map(|dir| dir.join(&command_exe))
@@ -297,7 +315,8 @@ fn execute_external_subcommand(gctx: &GlobalContext, cmd: &str, args: &[&OsStr])
     let command = match path {
         Some(command) => command,
         None => {
-            let script_suggestion = if gctx.cli_unstable().script
+            let script_suggestion = if !gctx.is_wafer()
+                && gctx.cli_unstable().script
                 && std::path::Path::new(cmd).is_file()
             {
                 let sep = std::path::MAIN_SEPARATOR;
@@ -307,7 +326,7 @@ fn execute_external_subcommand(gctx: &GlobalContext, cmd: &str, args: &[&OsStr])
             } else {
                 "".to_owned()
             };
-            let err = if cmd.starts_with('+') {
+            let err = if cmd.starts_with('+') && !gctx.is_wafer() {
                 anyhow::format_err!(
                     "no such command: `{cmd}`\n\n\
                     help: invoke `cargo` through `rustup` to handle `+toolchain` directives{script_suggestion}",
@@ -315,6 +334,17 @@ fn execute_external_subcommand(gctx: &GlobalContext, cmd: &str, args: &[&OsStr])
             } else {
                 let suggestions = list_commands(gctx);
                 let did_you_mean = closest_msg(cmd, suggestions.keys(), |c| c, "command");
+
+                if gctx.is_wafer() {
+                    return Err(CliError::new(
+                        anyhow::format_err!(
+                            "no such command: `{cmd}`{did_you_mean}\n\n\
+                        help: view installed commands with `wafer --list`\n\
+                        help: place `wafer-{cmd}` in PATH or WAFER_HOME/bin{script_suggestion}"
+                        ),
+                        101,
+                    ));
+                }
 
                 anyhow::format_err!(
                     "no such command: `{cmd}`{did_you_mean}\n\n\
@@ -346,7 +376,15 @@ fn execute_subcommand(
         Some(cmd_path) => ProcessBuilder::new(cmd_path),
         None => ProcessBuilder::new(&cargo_exe),
     };
-    cmd.env(cargo::CARGO_ENV, cargo_exe).args(args);
+    cmd.env(
+        if gctx.is_wafer() {
+            "WAFER"
+        } else {
+            cargo::CARGO_ENV
+        },
+        cargo_exe,
+    )
+    .args(args);
     if let Some(client) = gctx.jobserver_from_env() {
         cmd.inherit_jobserver(client);
     }

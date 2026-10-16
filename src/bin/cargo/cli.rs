@@ -90,15 +90,14 @@ pub fn main(gctx: &mut GlobalContext) -> CliResult {
                 return Ok(());
             }
         };
-        if gctx.is_wafer()
-            && !(matches!(
-                cmd,
-                "locate-project" | "generate-lockfile" | "metadata" | "update"
-            ) || (cmd == "build" && subcommand_args.flag("unit-graph")))
-        {
-            return Err(anyhow::format_err!("Wafer's `{cmd}` adapter is not implemented yet; supported commands are locate-project, metadata, generate-lockfile, update and build --unit-graph (planning only)").into());
-        }
         let exec = Exec::infer(cmd)?;
+        if gctx.is_wafer()
+            && !matches!(&exec, Exec::External(_))
+            && (!wafer_builtin_supported(cmd)
+                || (cmd == "build" && !subcommand_args.flag("unit-graph")))
+        {
+            return Err(anyhow::format_err!("Wafer's `{cmd}` adapter is not implemented yet; supported commands are help, locate-project, metadata, generate-lockfile, update, build --unit-graph (planning only) and installed wafer-* commands").into());
+        }
         configure_gctx(
             gctx,
             &expanded_args,
@@ -161,27 +160,24 @@ Run with `{literal}cargo -Z{literal:#} {placeholder}[FLAG] [COMMAND]{placeholder
 }
 
 fn print_list(gctx: &GlobalContext, is_verbose: bool) {
-    if gctx.is_wafer() {
-        drop_println!(
-            gctx,
-            "Installed Commands:\n    locate-project\n    metadata\n    generate-lockfile\n    update\n    build --unit-graph (planning only)"
-        );
-        return;
-    }
     // Maps from commonly known external commands (not builtin to cargo)
     // to their description, for the help page. Reserved for external
     // subcommands that are core within the rust ecosystem (esp ones that
     // might become internal in the future).
-    let known_external_command_descriptions = HashMap::from([
-        (
-            "clippy",
-            "Checks a package to catch common mistakes and improve your Rust code.",
-        ),
-        (
-            "fmt",
-            "Formats all bin and lib files of the current crate using rustfmt.",
-        ),
-    ]);
+    let known_external_command_descriptions = if gctx.is_wafer() {
+        HashMap::new()
+    } else {
+        HashMap::from([
+            (
+                "clippy",
+                "Checks a package to catch common mistakes and improve your Rust code.",
+            ),
+            (
+                "fmt",
+                "Formats all bin and lib files of the current crate using rustfmt.",
+            ),
+        ])
+    };
     drop_println!(
         gctx,
         color_print::cstr!("<green,bold>Installed Commands:</>")
@@ -221,6 +217,13 @@ fn print_list(gctx: &GlobalContext, is_verbose: bool) {
             }
         }
     }
+}
+
+pub(super) fn wafer_builtin_supported(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "locate-project" | "generate-lockfile" | "metadata" | "update" | "build" | "help"
+    )
 }
 
 pub fn get_version_string(is_verbose: bool) -> String {
@@ -734,7 +737,8 @@ See '<cyan,bold>cargo help</> <cyan><<command>></>' for more information on a sp
         }))
         .subcommands(commands::builtin());
     if gctx.is_wafer() {
-        command.help_template("Wafer — Cargo-based Siox project tool (bootstrap)\n\nUsage: {usage}\n\nOptions:\n{options}\n\nSupported Commands:\n    locate-project\n    metadata [--no-deps]\n    generate-lockfile\n    update (path/Git lockfile only)\n    build --unit-graph -Zunstable-options (planning only)\n\nmetadata --no-deps needs no compiler; full metadata and unit graphs query Sioxc.\nCompilation and registry adapters are not implemented yet.\n")
+        command.mut_subcommand("help", |command| command.about("Display help for a Wafer command"))
+            .help_template("Wafer — Cargo-based Siox project tool (bootstrap)\n\nUsage: {usage}\n\nOptions:\n{options}\n\nSupported Commands:\n    help [COMMAND]\n    locate-project\n    metadata [--no-deps]\n    generate-lockfile\n    update (path/Git lockfile only)\n    build --unit-graph -Zunstable-options (planning only)\n\nInstalled wafer-* commands are available through PATH or WAFER_HOME/bin.\nmetadata --no-deps needs no compiler; full metadata and unit graphs query Sioxc.\nCompilation and registry adapters are not implemented yet.\n")
     } else {
         command
     }

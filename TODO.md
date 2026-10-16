@@ -60,7 +60,11 @@
 - [x] Reuse Cargo's test loop for native API batches/filter/list/VCD/no-run and
   fail-fast/no-fail-fast; avoid Rust doctest units/flags and reject unsupported
   native arguments before compilation, preserving actual Rust harness behavior.
-- Adapt external commands and remaining compiler/registry environment contracts.
+- [x] Reuse Cargo's external-command discovery/dispatch for wafer-* plugins,
+  including home/PATH precedence, aliases/help/listing, byte-preserving argv,
+  tool-env isolation, exit codes and actual jobserver handles. Keep unadapted
+  builtins/Rust scripts blocked and reference Cargo behavior unchanged.
+- Complete remaining compiler/registry environment contracts.
 - Complete native build-cache input tracking. Add compiler-owned execution inputs
   beyond the captured compiler/driver bytes, source/std sidecars and actual
   native link-file/tool/config records. Cover lookup-directory/negative inputs, nested response/config files,
@@ -78,7 +82,7 @@
 This is a new integration effort, not the earlier standalone Wafer's60% estimate.
 Copying upstream functionality does not prove it works with Siox.
 
-Verified adapter: 26 executable CLI/Git/metadata/planning/help tests, four source-tracking
+Verified adapter: 30 executable CLI/Git/metadata/planning/help/plugin tests, four source-tracking
 regressions for both tools, two actual Sioxc toolchain integrations,
 188 library tests (143 upstream, native selection/planning/dep-info/process/artifacts/runner/fingerprints/scheduling/work/environment/aggregate output/public workspace/test API/tool/config/library/environment inputs explicitly enabled), formatting
 and strict relevant-target Clippy, including a real Cargo reference native build.
@@ -86,7 +90,7 @@ Native compilation is exercised through the shared API; CLI builds and compiled
 dependency libraries remain unsupported, not silently delegated to Rust. Compiler query
 changes remain local until its separate full corpus gate is green.
 
-Current adapter acceptance: 220 selected tests pass. Cleanup separately passed
+Current adapter acceptance: 224 selected tests pass. Cleanup separately passed
 its215 selected adapter tests plus seven mdman tests;
 manual regeneration is unchanged and strict Clippy includes both retained
 manual-tool crates. CI runs the self-contained subset plus the real Rust

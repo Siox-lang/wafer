@@ -1,4 +1,5 @@
 use crate::aliased_command;
+// Modified for Wafer: share alias/plugin help dispatch without Cargo's Rust manuals.
 use crate::command_prelude::*;
 use cargo::drop_println;
 use cargo::util::errors::CargoResult;
@@ -57,7 +58,7 @@ pub fn exec(gctx: &mut GlobalContext, args: &ArgMatches) -> CliResult {
     Ok(())
 }
 
-fn try_help(gctx: &GlobalContext, subcommand: &str) -> CargoResult<bool> {
+fn try_help(gctx: &GlobalContext, subcommand: &str) -> Result<bool, CliError> {
     let subcommand = match check_alias(gctx, subcommand) {
         // If this alias is more than a simple subcommand pass-through, show the alias.
         Some(argv) if argv.len() > 1 => {
@@ -73,6 +74,18 @@ fn try_help(gctx: &GlobalContext, subcommand: &str) -> CargoResult<bool> {
         }
         None => subcommand.to_string(),
     };
+
+    if gctx.is_wafer() {
+        if check_builtin(&subcommand).is_some() && !crate::cli::wafer_builtin_supported(&subcommand)
+        {
+            return Err(anyhow::format_err!(
+                "Wafer's `{subcommand}` adapter is not implemented yet"
+            )
+            .into());
+        }
+        crate::execute_internal_subcommand(gctx, &[OsStr::new(&subcommand), OsStr::new("--help")])?;
+        return Ok(true);
+    }
 
     let subcommand = match check_builtin(&subcommand) {
         Some(s) => s,

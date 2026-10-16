@@ -41,6 +41,247 @@ fn success(output: Output) -> String {
 const WAFER: &str = env!("CARGO_BIN_EXE_wafer");
 const CARGO: &str = env!("CARGO_BIN_EXE_cargo");
 
+#[cfg(unix)]
+fn plugin(root: &Path, path: &str, label: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    write(
+        root,
+        path,
+        &format!(
+            r#"#!/bin/sh
+printf '%s\n' '{label}' "${{WAFER-<unset>}}" "${{CARGO-<unset>}}" "$PWD"
+printf 'arg=<%s>\n' "$@"
+if [ "${{2-}}" = '--fail' ]; then exit 23; fi
+if [ "${{2-}}" = '--jobserver' ]; then
+    case " ${{CARGO_MAKEFLAGS-}} " in
+        *' --jobserver-auth='*) auth=${{CARGO_MAKEFLAGS##*--jobserver-auth=}}; auth=${{auth%% *}} ;;
+        *) exit 41 ;;
+    esac
+    case "$auth" in
+        fifo:*) [ -p "${{auth#fifo:}}" ] || exit 42 ;;
+        *,*) readfd=${{auth%,*}}; writefd=${{auth#*,}};
+             [ -e "/proc/$$/fd/$readfd" ] && [ -e "/proc/$$/fd/$writefd" ] || exit 43 ;;
+        *) exit 44 ;;
+    esac
+fi
+"#
+        ),
+    );
+    std::fs::set_permissions(root.join(path), std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn external_commands_keep_tool_prefix_home_path_precedence_environment_and_exit_status() {
+    use std::os::unix::ffi::OsStringExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (binary, prefix, home, other_env) in [
+        (WAFER, "wafer", "home/.wafer", "CARGO"),
+        (CARGO, "cargo", "home/.cargo", "WAFER"),
+    ] {
+        for (directory, label) in [(format!("{home}/bin"), "home"), ("tools".into(), "path")] {
+            plugin(root, &format!("{directory}/{prefix}-probe"), label);
+        }
+        let home_bin = root.join(home).join("bin");
+        let path_bin = root.join("tools");
+        for (path, label) in [
+            (std::env::join_paths([&path_bin]).unwrap(), "home"),
+            (
+                std::env::join_paths([&path_bin, &home_bin]).unwrap(),
+                "path",
+            ),
+            (
+                std::env::join_paths([&home_bin, &path_bin]).unwrap(),
+                "home",
+            ),
+        ] {
+            let output = command(binary, root, &["probe", "space value", "--literal=$x;#"])
+                .env("PATH", &path)
+                .env(other_env, "unrelated-tool-value")
+                .output()
+                .unwrap();
+            let text = success(output);
+            let lines: Vec<_> = text.lines().collect();
+            assert_eq!(lines[0], label);
+            let (own, other) = if prefix == "wafer" {
+                (lines[1], lines[2])
+            } else {
+                (lines[2], lines[1])
+            };
+            assert_eq!(Path::new(own), Path::new(binary));
+            assert_eq!(other, "unrelated-tool-value");
+            assert_eq!(Path::new(lines[3]), root);
+            assert_eq!(
+                &lines[4..],
+                ["arg=<probe>", "arg=<space value>", "arg=<--literal=$x;#>"]
+            );
+            if prefix == "wafer" {
+                let listing = success(
+                    command(binary, root, &["--list", "-v"])
+                        .env("PATH", &path)
+                        .output()
+                        .unwrap(),
+                );
+                let probe = listing
+                    .lines()
+                    .find(|line| line.trim_start().starts_with("probe "))
+                    .unwrap();
+                assert!(
+                    probe.contains(
+                        root.join(if label == "home" {
+                            format!("{home}/bin/{prefix}-probe")
+                        } else {
+                            format!("tools/{prefix}-probe")
+                        })
+                        .to_str()
+                        .unwrap()
+                    ),
+                    "{probe}"
+                );
+            }
+        }
+        let failed = command(binary, root, &["probe", "--fail"])
+            .env("PATH", &path_bin)
+            .output()
+            .unwrap();
+        assert_eq!(failed.status.code(), Some(23));
+        let raw = command(binary, root, &["probe"])
+            .arg(std::ffi::OsString::from_vec(b"value\xff".to_vec()))
+            .output()
+            .unwrap();
+        assert!(raw.status.success());
+        assert!(raw.stdout.ends_with(b"arg=<value\xff>\n"));
+        write(
+            root,
+            &format!("{home}/bin/{prefix}-probe"),
+            "#!/bin/sh\nexit 23\n",
+        );
+        assert_eq!(
+            command(binary, root, &["help", "probe"])
+                .output()
+                .unwrap()
+                .status
+                .code(),
+            Some(23)
+        );
+    }
+    plugin(root, "custom home/bin/wafer-probe", "custom-home");
+    let text = success(
+        command(WAFER, root, &["probe"])
+            .env("PATH", root.join("tools"))
+            .env("WAFER_HOME", root.join("custom home"))
+            .output()
+            .unwrap(),
+    );
+    assert!(text.starts_with("custom-home\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn wafer_plugin_alias_help_and_listing_do_not_unlock_unsupported_builtins() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    plugin(root, "tools/wafer-probe", "wafer-probe");
+    plugin(root, "tools/cargo-rust-only", "must-not-run");
+    plugin(root, "tools/wafer-publish", "must-not-run");
+    plugin(root, "tools/wafer-c", "must-not-run");
+    plugin(root, "tools/wafer-anything.rs", "must-not-run");
+    write(
+        root,
+        ".wafer/config.toml",
+        "[alias]\nquick=['probe', 'fixed value']\nhelp-probe='probe'\nblocked='publish'\n",
+    );
+    let run = |args: &[&str]| {
+        command(WAFER, root, args)
+            .env("PATH", root.join("tools"))
+            .output()
+            .unwrap()
+    };
+    let alias = success(run(&["quick", "tail"]));
+    assert!(alias.contains("arg=<probe>\narg=<fixed value>\narg=<tail>\n"));
+    for args in [
+        ["help", "probe"],
+        ["help", "help-probe"],
+        ["probe", "--help"],
+    ] {
+        let help = success(run(&args));
+        assert!(help.contains("arg=<probe>\narg=<--help>\n"), "{help}");
+    }
+    let builtin_help = success(run(&["help", "metadata"]));
+    assert!(builtin_help.contains("Usage:") && builtin_help.contains("metadata"));
+    assert!(success(run(&["help", "quick"])).contains("is aliased to"));
+    let list = success(run(&["--list"]));
+    assert!(list.contains("probe") && list.contains("quick"));
+    assert!(!list.contains("rust-only"));
+    assert!(!list.contains("anything.rs"));
+    assert!(
+        !list
+            .lines()
+            .any(|line| matches!(line.split_whitespace().next(), Some("publish" | "c")))
+    );
+    for args in [
+        vec!["publish"],
+        vec!["blocked"],
+        vec!["help", "publish"],
+        vec!["build"],
+        vec!["c"],
+        vec!["anything.rs"],
+    ] {
+        let output = run(&args);
+        assert!(!output.status.success(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("adapter is not implemented"),
+            "{args:?}: {output:?}"
+        );
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("must-not-run"));
+    }
+    assert!(!root.join("target").exists() && !root.join("Wafer.lock").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn wafer_external_lookup_rejects_wrong_prefix_and_nonexecutables_without_rust_hints() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    plugin(root, "tools/cargo-rust-only", "must-not-run");
+    write(root, "tools/wafer-noexec", "not executable");
+    for name in ["rust-only", "noexec", "missing", "+nightly"] {
+        let output = command(WAFER, root, &[name])
+            .env("PATH", root.join("tools"))
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("no such command") && error.contains("wafer --list"),
+            "{error}"
+        );
+        assert!(
+            !error.contains("cargo search") && !error.contains("rustup"),
+            "{error}"
+        );
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("must-not-run"));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn external_commands_inherit_live_jobserver_handles_for_both_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let client = jobserver::Client::new(2).unwrap();
+    for (binary, prefix, home) in [
+        (WAFER, "wafer", "home/.wafer"),
+        (CARGO, "cargo", "home/.cargo"),
+    ] {
+        plugin(root, &format!("{home}/bin/{prefix}-probe"), "jobserver");
+        let mut cmd = command(binary, root, &["probe", "--jobserver"]);
+        client.configure(&mut cmd);
+        assert!(success(cmd.output().unwrap()).starts_with("jobserver\n"));
+    }
+}
+
 #[test]
 fn cargo_reference_keeps_embedded_help_without_a_book_or_man_viewer() {
     let dir = tempfile::tempdir().unwrap();

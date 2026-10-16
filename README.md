@@ -42,6 +42,19 @@ use `WAFER_LOG*` and `WAFER_COMPLETE`. Profiles use `WAFER_INCREMENTAL`, not
 `CARGO_INCREMENTAL`. Remaining compiler/registry environment
 contracts are still unadapted behind the unsupported-operation guard.
 
+External commands use Cargo's existing discovery and execution paths with
+Wafer's names: `wafer probe` searches for `wafer-probe`, never `cargo-probe`.
+`WAFER_HOME/bin` (default `~/.wafer/bin`) is searched before PATH unless PATH
+already places that directory explicitly. Aliases take precedence over plugins;
+builtins retain their normal priority, including rejection of unadapted ones.
+`wafer --list -v` shows the selected plugin path, and `wafer help probe` forwards
+help through the same alias/command dispatch without Cargo's Rust manuals.
+Plugins receive the command name as their first argument and `WAFER` pointing
+to the active tool. Other inherited environment, current directory, argument
+boundaries, exit codes and the shared jobserver protocol are preserved. No
+plugin installation, registry lookup, Rust script mode or native build support
+is implied. Reference Cargo continues using `cargo-*` and `CARGO`.
+
 `wafer generate-lockfile` resolves explicit path and Git dependencies through
 Cargo's resolver/Git cache and writes `Wafer.lock`, using Cargo's lock encoding.
 It does not read or modify a neighbouring `Cargo.lock` and needs no compiler.
