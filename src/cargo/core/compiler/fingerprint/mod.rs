@@ -411,6 +411,8 @@ pub use self::dep_info::Checksum;
 pub use self::dep_info::DepInfoFormat;
 pub use self::dep_info::parse_dep_info;
 pub use self::dep_info::parse_rustc_dep_info;
+#[cfg(test)]
+pub(super) use self::dep_info::parse_sioxc_dep_info;
 pub use self::dep_info::translate_dep_info;
 pub use self::dirty_reason::DirtyReason;
 
@@ -788,6 +790,9 @@ enum LocalFingerprint {
     /// filesystem dependence here, and if the values are changed the hash will
     /// change forcing a recompile.
     RerunIfEnvChanged { var: String, val: Option<String> },
+    /// Actual native link-file bytes use the shared encoded checksum cache;
+    /// source inputs retain the existing mtime check above.
+    NativeLinkInputs { dep_info: PathBuf },
 }
 
 /// See [`FsStatus::StaleItem`].
@@ -913,6 +918,7 @@ impl LocalFingerprint {
                         &dep_info,
                         info.files.iter().map(|(file, checksum)| (file, *checksum)),
                         *checksum,
+                        true,
                     ))
                 } else {
                     Ok(find_stale_file(
@@ -921,6 +927,7 @@ impl LocalFingerprint {
                         &dep_info,
                         info.files.into_keys().map(|p| (p, None)),
                         *checksum,
+                        true,
                     ))
                 }
             }
@@ -933,7 +940,31 @@ impl LocalFingerprint {
                 &build_root.join(output),
                 paths.iter().map(|p| (pkg_root.join(p), None)),
                 false,
+                true,
             )),
+
+            LocalFingerprint::NativeLinkInputs { dep_info } => {
+                let dep_info = build_root.join(dep_info);
+                let Some(info) = parse_dep_info(pkg_root, build_root, &dep_info)? else {
+                    return Ok(Some(StaleItem::MissingFile(dep_info)));
+                };
+                let files = info
+                    .files
+                    .into_iter()
+                    .filter(|(_, checksum)| checksum.is_some())
+                    .collect::<Vec<_>>();
+                if files.is_empty() {
+                    return Ok(Some(StaleItem::MissingChecksum(dep_info)));
+                }
+                Ok(find_stale_file(
+                    mtime_cache,
+                    checksum_cache,
+                    &dep_info,
+                    files,
+                    true,
+                    false,
+                ))
+            }
 
             // These have no dependencies on the filesystem, and their values
             // are included natively in the `Fingerprint` hash so nothing
@@ -949,6 +980,7 @@ impl LocalFingerprint {
             LocalFingerprint::CheckDepInfo { .. } => "dep-info",
             LocalFingerprint::RerunIfChanged { .. } => "rerun-if-changed",
             LocalFingerprint::RerunIfEnvChanged { .. } => "rerun-if-env-changed",
+            LocalFingerprint::NativeLinkInputs { .. } => "native-link-inputs",
         }
     }
 }
@@ -1067,6 +1099,17 @@ impl Fingerprint {
                     }
                     if checksum_a != checksum_b {
                         return DirtyReason::ChecksumUseChanged { old: *checksum_b };
+                    }
+                }
+                (
+                    LocalFingerprint::NativeLinkInputs { dep_info: a },
+                    LocalFingerprint::NativeLinkInputs { dep_info: b },
+                ) => {
+                    if a != b {
+                        return DirtyReason::DepInfoOutputChanged {
+                            old: b.clone(),
+                            new: a.clone(),
+                        };
                     }
                 }
                 (
@@ -1528,10 +1571,19 @@ fn calculate_normal<T: UnitTargetData>(
     } else {
         let dep_info = dep_info_loc(build_runner, unit);
         let dep_info = dep_info.strip_prefix(&build_root).unwrap().to_path_buf();
-        vec![LocalFingerprint::CheckDepInfo {
-            dep_info,
+        let mut local = vec![LocalFingerprint::CheckDepInfo {
+            dep_info: dep_info.clone(),
             checksum: build_runner.bcx.gctx.cli_unstable().checksum_freshness,
-        }]
+        }];
+        if unit.mode == CompileMode::Test
+            && matches!(
+                build_runner.bcx.target_data.compiler(),
+                CompilerRef::Sioxc(_)
+            )
+        {
+            local.push(LocalFingerprint::NativeLinkInputs { dep_info });
+        }
+        local
     };
 
     // Figure out what the outputs of our unit is, and we'll be storing them
@@ -2009,6 +2061,7 @@ fn find_stale_file<I, P>(
     reference: &Path,
     paths: I,
     use_checksums: bool,
+    skip_source_cache: bool,
 ) -> Option<StaleItem>
 where
     I: IntoIterator<Item = (P, Option<(u64, Checksum)>)>,
@@ -2034,7 +2087,7 @@ where
         // (see also #9455 about marking the src directory readonly) which avoids rebuilds when CI
         // caches $CARGO_HOME/registry/{index, cache} and $CARGO_HOME/git/db across runs, keeping
         // the content the same but changing the mtime.
-        if let Some(ref skipable_dirs) = skipable_dirs {
+        if let Some(skipable_dirs) = skipable_dirs.as_ref().filter(|_| skip_source_cache) {
             if skipable_dirs.iter().any(|dir| path.starts_with(dir)) {
                 continue;
             }

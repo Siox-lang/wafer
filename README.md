@@ -64,7 +64,9 @@ covers source changes, missing outputs/sidecars, corrupt records and invalidatio
 of an old fingerprint before a dirty job. This is API-level freshness support,
 not an enabled Siox build command. The existing job queue now accepts native
 runner state and native work preparation; packaging and fetch remain unadapted.
-Sioxc sidecars do not provide checksum records, so checksum-freshness is rejected.
+Sioxc does not report observed source checksums, so global checksum-freshness
+remains rejected. Its native link-input role records receive adapter-measured
+cache snapshots instead; normal source mtime checks remain active.
 
 `wafer update` uses Cargo's existing update resolver and lockfile writer. Package
 selection (`SPEC` or `-p`), `--precise` Git revisions, `--recursive`, `--workspace`,
@@ -95,8 +97,19 @@ output, verifies a rebuild in the same cache slot, then fresh skips. Wafer does
 not guess a driver name or query it for object-only work. This needs the
 compiler-owned `--print=linker` extension; older interfaces fail explicitly for
 native test compilation rather than silently omitting the input.
-Child tools, SDK/header/system-library contents and remaining compiler-owned
-execution inputs still need integration
+Tracked native test work now also requires compiler-reported native link inputs:
+actual startup objects, linker scripts/libraries, Clang child executables and
+reported configurations. Their paths feed the same dependency rule/encoded
+cache. Cargo's existing streamed SHA256 and stale-file checker compare those
+bytes independently of size/mtime, without another cache engine. Object-only
+and Rust behavior is unchanged. The raw sidecar reports roles/paths, not fake
+compiler-observed checksums; these cache snapshots assume stable external
+inputs during compilation. GNU-style dependency reports and LLVM's quoted
+verbose command format are recognized; unsupported reports and runtime-source
+fallback tracking fail explicitly rather than returning a partial cache key.
+Newly shadowing libraries/configs, nested response/config files, inherited tool
+environment, loaded shared libraries, fallback headers and remaining execution
+inputs still need integration
 before this can be treated as a complete native build-cache identity.
 Dependency filtering uses the execution host and its matching cfg facts, not
 LLVM's potentially different native design triple. This requires the new
@@ -222,22 +235,21 @@ The aggregate-output acceptance in that group also requires actual GNU Make.
 
 Adapter validation: 26 executable CLI/Git/metadata/planning/help tests, four source-tracking
 regressions covering both tools, two actual Sioxc toolchain integration
-tests and 184 library tests (including 143 upstream Cargo tests and the explicitly
+tests and 186 library tests (including 143 upstream Cargo tests and the explicitly
 enabled native compiler-selection, shared-planning, process-setup, artifact, runner,
 fingerprint, scheduling, work-preparation, environment, aggregate-output and public
-workspace/test API and linker-driver input tests) pass, along with
+workspace/test API and native tool/config/library input tests) pass, along with
 formatting and strict relevant-target Clippy. Metadata/unit graphs and features match Cargo, Git pins
 are retained, and the reference Cargo binary still builds/runs a native path
 dependency project, its build script, unit test, doctest and timing report. API-level native
 compilation is exercised; this is not complete Cargo-compatible Siox project-build
 support or an enabled build command. The full
 upstream Cargo integration suite is not yet validated. The
-local compiler query branch last passed864 default/843 bitpack Rust tests on
-its a01f024 base but both actual corpora were241/246. After refreshing to08e5191,
-all five original local regressions still failed in both modes. The driver
-extension separately passes focused query/sidecar/native/Make tests in both
-modes and strict Clippy, not a new full-corpus gate. Compiler changes remain
-uncommitted under the user's full-green requirement.
+local compiler extension on1585420 passes its report-decoder unit test and21
+query/sidecar/native/Make integrations in each default/bitpack mode, plus strict
+Clippy. This is not its required full actual-checkout gate: the last full base
+had five corpus failures, and the refreshed full gate remains unproven. Compiler
+changes stay local under the user's full-green requirement.
 
 Preserve upstream LICENSE-MIT/LICENSE-APACHE and applicable third-party notices.
 Cargo dependencies include MPL components; actual binary notice/source

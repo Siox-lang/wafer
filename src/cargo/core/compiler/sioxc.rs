@@ -187,7 +187,11 @@ pub(crate) fn prepare(
             &command,
             true,
             &environment,
-            fingerprint::DepInfoFormat::Sioxc,
+            if mode == CompileMode::Test {
+                fingerprint::DepInfoFormat::SioxcNativeTest
+            } else {
+                fingerprint::DepInfoFormat::Sioxc
+            },
         )?;
         paths::set_file_time_no_err(&encoded, timestamp);
         Ok(())

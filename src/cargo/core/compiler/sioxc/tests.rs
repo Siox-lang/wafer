@@ -597,7 +597,7 @@ fn public_workspace_test_pipeline_batches_filters_runs_and_preserves_native_fail
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires actual WAFER_TEST_SIOXC, WAFER_TEST_STD and its native linker driver"]
-fn native_test_freshness_tracks_reported_linker_bytes_with_unchanged_size_mtime_and_version() {
+fn native_test_freshness_tracks_reported_tools_config_and_library_bytes() {
     use std::io::{Seek, SeekFrom, Write};
     use std::process::Command;
     let dir = tempfile::tempdir().unwrap();
@@ -619,7 +619,39 @@ fn native_test_freshness_tracks_reported_linker_bytes_with_unchanged_size_mtime_
         .unwrap();
     assert!(query.status.success(), "{query:?}");
     let actual = String::from_utf8(query.stdout).unwrap();
+    let selected_child = Command::new(actual.trim_end())
+        .arg("-print-prog-name=ld")
+        .output()
+        .unwrap();
+    assert!(selected_child.status.success());
+    let selected_child = String::from_utf8(selected_child.stdout).unwrap();
+    let selected_library = Command::new(actual.trim_end())
+        .arg("-print-file-name=libz.so")
+        .output()
+        .unwrap();
+    assert!(selected_library.status.success());
+    let selected_library = String::from_utf8(selected_library.stdout).unwrap();
+    let library_dir = root.join("library space #cash$");
+    fs::create_dir(&library_dir).unwrap();
+    let library = library_dir.join("libz.so");
+    fs::copy(selected_library.trim_end(), &library).unwrap();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&library)
+        .unwrap()
+        .write_all(b"wafer-library-a")
+        .unwrap();
+    let library_metadata = fs::metadata(&library).unwrap();
     fs::create_dir(root.join("tools")).unwrap();
+    let child = root.join("tools/ld");
+    fs::copy(selected_child.trim_end(), &child).unwrap();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&child)
+        .unwrap()
+        .write_all(b"wafer-child-a")
+        .unwrap();
+    let child_metadata = fs::metadata(&child).unwrap();
     let driver = root.join("tools/clang");
     fs::copy(actual.trim_end(), &driver).unwrap();
     // ELF permits a trailing marker; both revisions remain the real driver.
@@ -630,6 +662,14 @@ fn native_test_freshness_tracks_reported_linker_bytes_with_unchanged_size_mtime_
         .write_all(b"wafer-linker-a")
         .unwrap();
     let metadata = fs::metadata(&driver).unwrap();
+    // Real Clang default configuration selects the copied library before system paths.
+    let configuration = root.join("tools/clang.cfg");
+    fs::write(
+        &configuration,
+        format!("-L{:?}\n# wafer-config-a", library_dir),
+    )
+    .unwrap();
+    let configuration_metadata = fs::metadata(&configuration).unwrap();
     let version = Command::new(&driver).arg("--version").output().unwrap();
     assert!(version.status.success());
     let path = std::env::join_paths(
@@ -664,18 +704,25 @@ fn native_test_freshness_tracks_reported_linker_bytes_with_unchanged_size_mtime_
     let recorded = Arc::new(NativeExecutor::default());
     let executor: Arc<dyn Executor> = recorded.clone();
     let mut output = None;
-    for (index, expected) in [1, 1, 2, 2].into_iter().enumerate() {
-        if index == 2 {
-            let mut file = fs::OpenOptions::new().write(true).open(&driver).unwrap();
+    for (index, expected) in [1, 1, 2, 2, 3, 3, 4, 4, 5, 5].into_iter().enumerate() {
+        if index > 0 && index % 2 == 0 {
+            let (file_path, metadata) = match index {
+                2 => (&driver, &metadata),
+                4 => (&library, &library_metadata),
+                6 => (&child, &child_metadata),
+                8 => (&configuration, &configuration_metadata),
+                _ => unreachable!(),
+            };
+            let mut file = fs::OpenOptions::new().write(true).open(file_path).unwrap();
             file.seek(SeekFrom::End(-1)).unwrap();
             file.write_all(b"b").unwrap();
             drop(file);
             filetime::set_file_mtime(
-                &driver,
+                file_path,
                 filetime::FileTime::from_last_modification_time(&metadata),
             )
             .unwrap();
-            let changed = fs::metadata(&driver).unwrap();
+            let changed = fs::metadata(file_path).unwrap();
             assert_eq!(changed.len(), metadata.len());
             assert_eq!(changed.modified().unwrap(), metadata.modified().unwrap());
             let changed = Command::new(&driver).arg("--version").output().unwrap();
@@ -685,6 +732,19 @@ fn native_test_freshness_tracks_reported_linker_bytes_with_unchanged_size_mtime_
         let built = crate::ops::compile_with_exec(&ws, &options, &executor).unwrap();
         assert_eq!(recorded.invocations.lock().unwrap().len(), expected);
         let test = &built.tests[0];
+        let inputs = fingerprint::parse_sioxc_dep_info(&test.path.with_extension("d")).unwrap();
+        assert!(
+            inputs.files[&library].is_some(),
+            "the real linker must select the copied library"
+        );
+        assert!(
+            inputs.files[&child].is_some(),
+            "the actual child linker must be tracked"
+        );
+        assert!(
+            inputs.files[&configuration].is_some(),
+            "the loaded driver config must be tracked"
+        );
         if let Some(previous) = output.replace(test.path.clone()) {
             assert_eq!(
                 previous, test.path,

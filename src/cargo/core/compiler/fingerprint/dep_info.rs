@@ -37,6 +37,8 @@ pub enum DepInfoFormat {
     Rustc,
     /// Sioxc's complete, literal-path source dependency rule.
     Sioxc,
+    /// Same Sioxc wire format, requiring native link-input role records.
+    SioxcNativeTest,
 }
 
 /// Decoded compiler dependency inputs. The legacy name is retained for Cargo's callers;
@@ -46,6 +48,7 @@ pub struct RustcDepInfo {
     /// The list of files that the main target in the dep-info file depends on.
     ///
     /// The optional checksums are parsed from the special `# checksum:...` comments.
+    /// Sioxc link-input roles instead receive adapter-measured cache checksums.
     pub files: HashMap<PathBuf, Option<(u64, Checksum)>>,
     /// The list of environment variables we found that the rustc compilation
     /// depends on.
@@ -314,13 +317,17 @@ pub fn translate_dep_info(
     env_config: &Arc<HashMap<String, OsString>>,
     format: DepInfoFormat,
 ) -> CargoResult<()> {
-    let depinfo = if format == DepInfoFormat::Sioxc {
+    let is_sioxc = format != DepInfoFormat::Rustc;
+    let depinfo = if is_sioxc {
         parse_sioxc_dep_info(rustc_dep_info)?
     } else {
         parse_rustc_dep_info(rustc_dep_info)?
     };
+    if format == DepInfoFormat::SioxcNativeTest && !depinfo.files.values().any(Option::is_some) {
+        bail!("Sioxc native test dep-info is missing compiler-reported link inputs");
+    }
 
-    let (build_root, pkg_root) = if format == DepInfoFormat::Sioxc {
+    let (build_root, pkg_root) = if is_sioxc {
         (
             std::path::absolute(build_root)?,
             std::path::absolute(pkg_root)?,
@@ -378,13 +385,13 @@ pub fn translate_dep_info(
         // a bug where --remap-path-prefix is affecting .d files, causing them
         // to point to non-existent paths.
         // Sioxc records disk aliases deliberately: retargeting a symlink must stay observable.
-        let canon_file = if format == DepInfoFormat::Sioxc {
+        let canon_file = if is_sioxc {
             abs_file.clone()
         } else {
             crate::util::try_canonicalize(&abs_file).unwrap_or_else(|_| abs_file.clone())
         };
 
-        let parent_alias = format == DepInfoFormat::Sioxc
+        let parent_alias = is_sioxc
             && abs_file
                 .components()
                 .any(|part| part == std::path::Component::ParentDir);
@@ -421,7 +428,7 @@ pub fn translate_dep_info(
     Ok(())
 }
 
-/// Read Sioxc's single-rule Make sidecar, without inventing Rust checksums or env dependencies.
+/// Read Sioxc's Make rule and link-input roles; cache hashes are measured here, not compiler wire checksums.
 pub fn parse_sioxc_dep_info(path: &Path) -> CargoResult<RustcDepInfo> {
     let contents = paths::read(path)?;
     parse_sioxc_contents(&contents)
@@ -429,9 +436,11 @@ pub fn parse_sioxc_dep_info(path: &Path) -> CargoResult<RustcDepInfo> {
 }
 
 fn parse_sioxc_contents(contents: &str) -> CargoResult<RustcDepInfo> {
-    let line = contents
+    let complete = contents
         .strip_suffix('\n')
         .ok_or_else(|| anyhow::anyhow!("missing complete rule line"))?;
+    let mut lines = complete.split('\n');
+    let line = lines.next().unwrap_or_default();
     if line.contains(['\n', '\r', '\t', '\0']) {
         bail!("expected one complete Sioxc dependency rule");
     }
@@ -450,10 +459,37 @@ fn parse_sioxc_contents(contents: &str) -> CargoResult<RustcDepInfo> {
     if dependencies.is_empty() {
         bail!("a Sioxc sidecar must contain its source input");
     }
-    Ok(RustcDepInfo {
+    let mut info = RustcDepInfo {
         files: dependencies.into_iter().map(|path| (path, None)).collect(),
         env: Vec::new(),
-    })
+    };
+    for line in lines {
+        let encoded = line
+            .strip_prefix("# link-input: ")
+            .ok_or_else(|| anyhow::anyhow!("unsupported Sioxc dependency record"))?;
+        if encoded.contains(['\r', '\t', '\0']) {
+            bail!("invalid native link-input path");
+        }
+        let paths = decode_sioxc_paths(encoded, false)?;
+        anyhow::ensure!(paths.len() == 1, "expected one native link-input path");
+        let path = &paths[0];
+        let checksum = info
+            .files
+            .get_mut(path)
+            .ok_or_else(|| anyhow::anyhow!("native link input is missing from dependency rule"))?;
+        anyhow::ensure!(checksum.is_none(), "duplicate native link-input record");
+        let metadata = std::fs::metadata(path)?;
+        anyhow::ensure!(
+            metadata.is_file(),
+            "native link input is not a regular file"
+        );
+        let file = std::fs::File::open(path)?;
+        *checksum = Some((
+            metadata.len(),
+            Checksum::compute(ChecksumAlgo::Sha256, file)?,
+        ));
+    }
+    Ok(info)
 }
 
 fn decode_sioxc_paths(encoded: &str, target: bool) -> CargoResult<Vec<PathBuf>> {
@@ -825,6 +861,65 @@ pub enum InvalidChecksum {
 #[cfg(test)]
 mod encoded_dep_info {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn sioxc_link_roles_capture_real_cache_hashes_and_reject_ambiguous_records() {
+        let root = tempfile::tempdir().unwrap();
+        let library = root.path().join("library space$.so");
+        std::fs::write(&library, b"actual input bytes").unwrap();
+        let encoded = library
+            .to_str()
+            .unwrap()
+            .replace('$', "$$")
+            .replace(' ', "\\ ");
+        let rule = format!("/out.test: /source.siox {encoded}\n");
+        let record = format!("# link-input: {encoded}\n");
+        let info = parse_sioxc_contents(&format!("{rule}{record}")).unwrap();
+        assert!(info.files[Path::new("/source.siox")].is_none());
+        let (length, checksum) = info.files[&library].unwrap();
+        assert_eq!(length, 18);
+        assert_eq!(
+            checksum,
+            Checksum::compute(ChecksumAlgo::Sha256, &b"actual input bytes"[..]).unwrap()
+        );
+        for malformed in [
+            format!("{rule}{record}{record}"),
+            format!("/out.test: /source.siox\n{record}"),
+            format!("{rule}# unknown: {encoded}\n"),
+            format!("{rule}# link-input: {encoded} /other\n"),
+        ] {
+            assert!(parse_sioxc_contents(&malformed).is_err());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_test_translation_requires_link_records_without_replacing_old_cache() {
+        let root = tempfile::tempdir().unwrap();
+        let raw = root.path().join("unit.d");
+        let encoded = root.path().join("unit.inputs");
+        std::fs::write(&raw, "/out.test: /source.siox\n").unwrap();
+        std::fs::write(&encoded, "old cache").unwrap();
+        let result = translate_dep_info(
+            &raw,
+            &encoded,
+            root.path(),
+            root.path(),
+            root.path(),
+            &ProcessBuilder::new("unused"),
+            true,
+            &Arc::default(),
+            DepInfoFormat::SioxcNativeTest,
+        );
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("missing compiler-reported link inputs")
+        );
+        assert_eq!(std::fs::read_to_string(encoded).unwrap(), "old cache");
+    }
 
     #[test]
     fn sioxc_reader_rejects_incomplete_or_ambiguous_dependency_rules() {

@@ -1097,3 +1097,54 @@ Child-linker/SDK/header/library inputs, portable compiled libraries/imports/
 linking, wider profiles/diagnostics/harness options and registry support remain.
 CLI builds remain gated. Compiler source stays local until its full house gate
 is green. No push or increase in memory/resource limits.
+
+## 2026-10-16 — Codex: shared cache checks for compiler-reported link inputs
+
+Own Sioxc sidecar reader/encoding, local native-link fingerprint descriptor and
+actual compiler/cache tests. Sioxc reports actual files read by its native link
+in the same Make sidecar plus explicit link-input role comments. Retain normal
+source mtime checks; use Cargo's existing streamed SHA256/encoded checksums and
+stale-file comparison for those reported link files, not synthetic compiler
+checksums or a second cache. Require the new records for native test work;
+leave Rust and object-only behavior unchanged. Add real copied-library content
+invalidation/fresh-skip/VCD acceptance. Compiler patch remains local under its
+full house gate; complete toolchain/search-directory inputs and CLI builds stay
+unfinished. No dependencies, LLVM/IR/runtime edits or push.
+
+Compiler focused1959098 on refreshed1585420 completed exited/success/0,
+peak1042071552. For each default/bitpack mode the report-decoder unit and21
+selected query/sidecar/native/Make integrations pass; frontend and all-target/
+all-feature strict Clippy/fmt pass. Default compiler restored; AST4385/14476.
+No compiler full-house gate, current full-corpus pass or compiler commit claimed.
+
+Fork1965735 stopped during test compilation on a missing reader re-export.
+1969578 passed all218 selected tests, then Clippy rejected the new re-export as
+unused outside tests. Narrowed it to cfg(test)/pub(super), not a lint waiver or
+new public API. Final siox-job-3000-1792176979729210059-1979735.service
+completed exited/success/0, peak1339002880. All218 selected tests pass
+(186 library plus32 integrations) along with formatting and strict Clippy.
+The real native cache regression changes a copied driver, copied zlib, copied
+child linker and actual loaded Clang config one by one, preserving each size
+and mtime and the driver's version text. It observes five dirty jobs separated
+by fresh skips in the same artifact slot; all ten native runs produce valid VCD.
+Reported library/child/config roles are asserted, not merely inferred from
+successful compilation. Missing/ambiguous role records preserve old encoded
+data. Native link checks do not inherit Rust's immutable Cargo-source shortcut.
+AST7068/18099 refreshed. No dependencies, second cache or fake compiler data.
+
+Five-case refreshed compiler recheck attempts1989075 and1991250 exited75 before
+running. Current confirmed peer1994709 owns another full CI in siox-conv; do
+not interrupt it or claim those cases passed/failed anew. Last full/five-case
+history remains in compiler chat.md. Compiler changes remain local until the
+actual-checkout house gate is green. Only docs/evidence follow the accepted
+fork executable state.
+
+Completion estimate65% of Cargo-based Wafer integration. Positive native link
+file/tool/config inputs now share the existing encoding/checksum/stale-file
+pipeline. Complete cache identity still needs discovery negatives/directories,
+nested response/config inputs, inherited tool environment, loaded shared
+libraries, fallback headers and remaining compiler inputs. Stable inputs during
+each invocation remain an assumption. Portable dependency library metadata/
+imports/linking, wider profiles/diagnostics/harness compatibility and registries
+remain unfinished. CLI builds stay gated. No compiler/LLVM/runtime semantics
+commit, memory-limit change or push.
