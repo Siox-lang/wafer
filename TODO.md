@@ -4,6 +4,9 @@
 - [x] Remove upstream-only release/triage/publishing tools, benchmark captures and
   duplicate books; retain shared crates, reference tests and embedded help.
   Replace Rust-org CI with pinned fork checks; native acceptance remains explicit.
+- [x] Remove unused standalone build-script helper/test packages, the unused
+  local home crate, optional 1Password executable and Cargo-only static shell
+  completions; keep active dependencies, credentials, reference tests and notices.
 - [x] Discover Wafer.toml, workspace members and inherited metadata using Cargo code.
 - [x] Infer Siox library/test/binary/example/benchmark paths using Cargo's discovery.
 - [x] Isolate Wafer home/project config and typed configuration environment keys.

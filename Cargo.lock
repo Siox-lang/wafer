@@ -247,20 +247,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "build-rs"
-version = "0.3.2"
-dependencies = [
- "unicode-ident",
-]
-
-[[package]]
-name = "build-rs-test-lib"
-version = "0.0.0"
-dependencies = [
- "build-rs",
-]
-
-[[package]]
 name = "bumpalo"
 version = "3.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -311,7 +297,7 @@ dependencies = [
  "glob",
  "hex",
  "hmac",
- "home 0.5.11",
+ "home",
  "http-auth",
  "ignore",
  "im-rc",
@@ -374,15 +360,6 @@ dependencies = [
  "thiserror 2.0.12",
  "time",
  "windows-sys 0.60.2",
-]
-
-[[package]]
-name = "cargo-credential-1password"
-version = "0.4.5"
-dependencies = [
- "cargo-credential",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -1713,7 +1690,7 @@ dependencies = [
  "bstr",
  "gix-trace",
  "gix-validate",
- "home 0.5.11",
+ "home",
  "once_cell",
  "thiserror 2.0.12",
 ]
@@ -2166,13 +2143,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589533453244b0995c858700322199b2becb13b627df2851f64a2775d024abcf"
 dependencies = [
  "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "home"
-version = "0.5.12"
-dependencies = [
- "windows-sys 0.60.2",
 ]
 
 [[package]]

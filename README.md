@@ -278,8 +278,15 @@ obligations need a distribution audit. No upstream endorsement is implied.
 The fork retains Cargo's shared/reference implementation and regression suites
 in src/, crates/, credential/ and tests/. The Rust-org release/publishing bots,
 triage setup, benchmark capture crates/snapshots and duplicated website/books
-are removed (181 tracked files and six workspace packages). Cargo.lock drops
-33 unused package entries without adding/upgrading retained package identities.
+are removed (181 tracked files and six workspace packages in the initial pass).
+The follow-up removes four standalone packages not used by the shared engine:
+`build-rs` and its test library, the local `home` source copy, and the optional
+1Password credential executable. Cargo still uses the pinned registry `home`
+dependency and its built-in platform credential backends. The unused Cargo-only
+static Bash/Zsh completion scripts are removed; shared dynamic completion stays.
+The two passes remove 37 lockfile package entries without adding or upgrading
+any retained package identity. Reference behavior and regression suites remain;
+this is not a removal of Cargo's build-script or credential support.
 Embedded reference help manuals and their generator remain under
 src/doc/man/, src/etc/man/, crates/mdman/ and crates/xtask-build-man/.
 The public [Cargo Book](https://doc.rust-lang.org/cargo/) and
