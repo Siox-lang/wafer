@@ -54,6 +54,253 @@ fn metadata(output: Output) -> serde_json::Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+fn text(output: Output) -> String {
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[cargo_test]
+#[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_RUSTC"]
+fn dependency_trees_share_cargo_feature_platform_edge_and_duplicate_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest = format!(
+        "[workspace]\nmembers=[]\nexclude=['alpha','old','new','optional','host_dep','foreign_dep','dev_dep','build_dep']\n[package]\nname='controller'\nversion='1.0.0'\nresolver='2'\n[features]\ndefault=['extra']\nextra=['alpha/extra','dep:optional']\n[dependencies]\nalpha={{path='alpha'}}\nshared_old={{package='shared',path='old'}}\noptional={{path='optional',optional=true}}\n[dev-dependencies]\ndev_dep={{path='dev_dep'}}\n[build-dependencies]\nbuild_dep={{path='build_dep'}}\n[target.'cfg(target_os = {:?})'.dependencies]\nhost_dep={{path='host_dep'}}\n[target.'cfg(target_os = \"not-this-os\")'.dependencies]\nforeign_dep={{path='foreign_dep'}}\n",
+        std::env::consts::OS
+    );
+    for filename in ["Wafer.toml", "Cargo.toml"] {
+        write(root, filename, &manifest);
+        for (path, name, version, extra) in [
+            (
+                "alpha",
+                "alpha",
+                "1.0.0",
+                "[dependencies]\nshared={path='../new'}\n[features]\nextra=[]\n",
+            ),
+            ("old", "shared", "1.0.0", "[lib]\nname='vendor'\n"),
+            ("new", "shared", "2.0.0", "[lib]\nname='new_vendor'\n"),
+            ("optional", "optional", "1.0.0", ""),
+            ("host_dep", "host_dep", "1.0.0", ""),
+            ("foreign_dep", "foreign_dep", "1.0.0", ""),
+            ("dev_dep", "dev_dep", "1.0.0", ""),
+            ("build_dep", "build_dep", "1.0.0", ""),
+        ] {
+            write(
+                root,
+                &format!("{path}/{filename}"),
+                &format!("[package]\nname={name:?}\nversion={version:?}\n{extra}"),
+            );
+        }
+    }
+    for package in [
+        "",
+        "alpha/",
+        "old/",
+        "new/",
+        "optional/",
+        "host_dep/",
+        "foreign_dep/",
+        "dev_dep/",
+        "build_dep/",
+    ] {
+        for extension in ["rs", "siox"] {
+            write(
+                root,
+                &format!("{package}src/lib.{extension}"),
+                "tree must not parse or compile source",
+            );
+        }
+    }
+    for flags in [
+        vec![],
+        vec![
+            "--no-default-features",
+            "--edges",
+            "normal",
+            "--prefix",
+            "none",
+            "--format",
+            "{p} {f} {lib}",
+        ],
+        vec!["--edges", "features", "--all-features"],
+        vec!["--target", "all"],
+        vec!["--depth", "1"],
+        vec!["--prune", "alpha", "--no-dedupe"],
+        vec!["--invert", "shared@1.0.0"],
+        vec!["--duplicates"],
+        vec!["--workspace", "--edges", "no-dev"],
+    ] {
+        let mut args = vec!["tree", "--charset", "ascii"];
+        args.extend(&flags);
+        let wafer = text(command(WAFER, root, &args).output().unwrap());
+        let cargo = text(command(CARGO, root, &args).output().unwrap());
+        assert_eq!(wafer, cargo, "{flags:?}");
+        if flags.is_empty() {
+            assert!(wafer.contains("host_dep") && !wafer.contains("foreign_dep"));
+            assert!(wafer.contains("optional") && wafer.contains("[dev-dependencies]"));
+        }
+        if flags == ["--target", "all"] {
+            assert!(wafer.contains("foreign_dep"));
+        }
+        if flags.contains(&"--no-default-features") {
+            assert!(
+                !wafer.contains("optional")
+                    && !wafer.contains("dev_dep")
+                    && !wafer.contains("build_dep")
+            );
+            assert!(wafer.contains("vendor") && wafer.contains("new_vendor"));
+        }
+        if flags == ["--duplicates"] {
+            assert!(wafer.contains("shared v1.0.0") && wafer.contains("shared v2.0.0"));
+        }
+    }
+    let wafer_lock = std::fs::read(root.join("Wafer.lock")).unwrap();
+    let cargo_lock = std::fs::read(root.join("Cargo.lock")).unwrap();
+    let args = ["tree", "--offline", "--locked", "--charset", "ascii"];
+    assert_eq!(
+        text(command(WAFER, root, &args).output().unwrap()),
+        text(command(CARGO, root, &args).output().unwrap())
+    );
+    assert_eq!(std::fs::read(root.join("Wafer.lock")).unwrap(), wafer_lock);
+    assert_eq!(std::fs::read(root.join("Cargo.lock")).unwrap(), cargo_lock);
+}
+
+#[cargo_test]
+#[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_RUSTC"]
+fn dependency_tree_reuses_actual_git_pins_and_cache_for_both_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = "[package]\nname='dep'\nversion='1.0.0'\n";
+    let repo = git::repo(&dir.path().join("source"))
+        .file("Wafer.toml", manifest)
+        .file("Cargo.toml", manifest)
+        .file("src/lib.siox", "not compiled")
+        .file("src/lib.rs", "not compiled")
+        .build();
+    let pinned = repo.revparse_head();
+    let root = dir.path().join("project");
+    for filename in ["Wafer.toml", "Cargo.toml"] {
+        write(
+            &root,
+            filename,
+            &format!(
+                "[package]\nname='controller'\nversion='1.0.0'\n[dependencies]\ndep={{git={:?}}}\n",
+                repo.url().as_str()
+            ),
+        );
+    }
+    for extension in ["rs", "siox"] {
+        write(&root, &format!("src/lib.{extension}"), "not compiled");
+    }
+    let args = ["tree", "--charset", "ascii"];
+    let first = text(command(WAFER, &root, &args).output().unwrap());
+    assert_eq!(first, text(command(CARGO, &root, &args).output().unwrap()));
+    let wafer_lock = std::fs::read(root.join("Wafer.lock")).unwrap();
+    let cargo_lock = std::fs::read(root.join("Cargo.lock")).unwrap();
+    let native_repo = git2::Repository::open(repo.root()).unwrap();
+    write(repo.root(), "src/lib.siox", "later source");
+    git::add(&native_repo);
+    assert_ne!(git::commit(&native_repo).to_string(), pinned);
+    for binary in [WAFER, CARGO] {
+        assert_eq!(
+            text(
+                command(binary, &root, &["tree", "--locked", "--charset", "ascii"])
+                    .output()
+                    .unwrap()
+            ),
+            first
+        );
+    }
+    let moved = dir.path().join("source-unavailable");
+    std::fs::rename(repo.root(), &moved).unwrap();
+    for binary in [WAFER, CARGO] {
+        assert_eq!(
+            text(
+                command(
+                    binary,
+                    &root,
+                    &["tree", "--offline", "--locked", "--charset", "ascii"]
+                )
+                .output()
+                .unwrap()
+            ),
+            first
+        );
+    }
+    assert_eq!(std::fs::read(root.join("Wafer.lock")).unwrap(), wafer_lock);
+    assert_eq!(std::fs::read(root.join("Cargo.lock")).unwrap(), cargo_lock);
+}
+
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC"]
+fn native_tree_rejects_cross_targets_and_registries_without_rust_probes_or_connections() {
+    use std::net::TcpListener;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "Wafer.toml",
+        "[package]\nname='controller'\nversion='1.0.0'\n",
+    );
+    write(root, "src/lib.siox", "not compiled");
+    write(root, "Cargo.lock", "unrelated Cargo data\n");
+    let cross = command(WAFER, root, &["tree", "--target", "unsupported-siox-cross"])
+        .output()
+        .unwrap();
+    assert!(!cross.status.success());
+    assert!(
+        String::from_utf8_lossy(&cross.stderr).contains("cross-target"),
+        "{cross:?}"
+    );
+    assert!(!root.join("Wafer.lock").exists());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let index = format!("sparse+http://{}/", listener.local_addr().unwrap());
+    write(
+        root,
+        ".wafer/config.toml",
+        &format!(
+            "[http]\ntimeout=1\n[net]\nretry=0\n[source.crates-io]\nreplace-with='mirror'\n[source.mirror]\nregistry={index:?}\n"
+        ),
+    );
+    for dependency in [
+        "[dependencies]\nmissing='1'\n",
+        "[dependencies]\nmissing={version='1',optional=true}\n",
+        "[dependencies]\ndep={path='dep'}\n",
+    ] {
+        write(
+            root,
+            "Wafer.toml",
+            &format!("[package]\nname='controller'\nversion='1.0.0'\n{dependency}"),
+        );
+        write(
+            root,
+            "dep/Wafer.toml",
+            "[package]\nname='dep'\nversion='1.0.0'\n[dependencies]\nmissing='1'\n",
+        );
+        write(root, "dep/src/lib.siox", "not compiled");
+        let output = command(WAFER, root, &["tree"]).output().unwrap();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("registry/source adapter is not implemented"),
+            "{output:?}"
+        );
+        assert!(
+            matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+        );
+        assert!(!root.join("Wafer.lock").exists());
+        assert_eq!(
+            std::fs::read_to_string(root.join("Cargo.lock")).unwrap(),
+            "unrelated Cargo data\n"
+        );
+    }
+}
+
 #[cargo_test]
 #[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_RUSTC"]
 fn full_metadata_uses_the_same_graph_and_feature_selection_as_cargo() {

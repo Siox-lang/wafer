@@ -311,6 +311,29 @@ fn cargo_reference_keeps_embedded_help_without_a_book_or_man_viewer() {
     assert!(checked > 0, "reference manuals must not silently disappear");
 }
 
+#[test]
+fn dependency_tree_help_and_version_need_neither_a_manifest_nor_a_compiler() {
+    let dir = tempfile::tempdir().unwrap();
+    for (binary, prefix) in [(WAFER, "wafer"), (CARGO, "cargo")] {
+        let version = success(cli(binary, dir.path(), &["tree", "-V"]));
+        assert!(version.starts_with(&format!("{prefix} ")), "{version}");
+        let help = success(cli(binary, dir.path(), &["tree", "--help"]));
+        assert!(help.contains(&format!("{prefix} help tree")), "{help}");
+        let help = success(
+            command(binary, dir.path(), &["help", "tree"])
+                .env("PATH", "")
+                .output()
+                .unwrap(),
+        );
+        assert!(
+            help.contains("dependency graph") || help.contains("dependency tree"),
+            "{help}"
+        );
+        assert!(!dir.path().join("Wafer.lock").exists());
+        assert!(!dir.path().join("Cargo.lock").exists());
+    }
+}
+
 fn metadata(binary: &str, root: &Path) -> serde_json::Value {
     serde_json::from_str(&success(cli(
         binary,
@@ -338,7 +361,6 @@ fn wafer_bootstrap_brands_and_rejects_unadapted_operations_before_side_effects()
         vec!["test"],
         vec!["fetch"],
         vec!["update", "--breaking"],
-        vec!["tree"],
         vec!["clean"],
         vec!["new", "not-created"],
         vec!["init"],

@@ -1228,3 +1228,62 @@ Compiler type restoration separately passes its focused main2986aba gate,
 but the actual compiler corpus gate remains unproven/red; all compiler source
 stays local/uncommitted under the user's instruction. Full upstream suite and
 Windows/macOS acceptance are not claimed.
+
+## 2026-10-16 — Codex: native dependency tree through Cargo's shared graph
+
+Own tree/mod.rs and graph.rs platform parameterization, CLI allowlist/help and
+paired executable tree regressions. Reuse PlatformData/SioxcTargetData already
+used by metadata and the unchanged Cargo resolve/feature/graph/printer paths;
+do not query rustc for Wafer or duplicate a resolver/graph walker. Verify native
+cfg/all-targets, feature/edge selection, version duplicates/inversion, actual
+Git locks/offline reuse, clear unsupported-cross/registry errors and reference
+Cargo parity. No build enablement, source compilation, dependencies or generic
+language-policy changes. Compiler final acceptance remains queued in48276
+behind confirmed live peer2195479; this independent fork work may proceed.
+
+Combined queued gate2200994 completed exited/success/0, peak1610874880.
+Both compiler dependency-info configurations pass17 tests including final CLI
+module/test-source/dep-info coverage; strict compiler Clippy/fmt pass. Wafer
+passes228 selected tests (188 library plus40 integrations), including all four
+new tree cases against actual Sioxc/Rust compilers, strict Clippy and fmt.
+Supplemental upstream tree gate2854870 is terminal failed/101:42 passed,
+four ignored, one failed because i686-unknown-linux-gnu is not installed
+(duplicates_with_target invokes rustc for that target). It is not a passing
+upstream gate; graph update chained after it did not run. No source fix or
+test exclusion was made for this prerequisite failure. User changed active
+goal to Sioxc bug fixes; leave fork changes local/uncommitted and resume its
+documentation/graph/upstream acceptance before any later commit or push.
+
+## 2026-10-17 — Codex: requested follow-up Cargo cleanup ownership
+
+User requested removal of unused upstream material. Own a bounded deletion of
+standalone build-rs/build-rs-test-lib, the unreferenced local home crate (the
+registry home dependency stays), the standalone 1Password credential executable,
+and unused Cargo-specific static Bash/Zsh completion files. Searches found no
+retained callers outside those packages; retain shared Cargo/Wafer machinery,
+reference regressions, active credential backends, embedded help/generators,
+licenses and notices. Adjust the workspace declaration/lockfile and document
+the retained boundary. Preserve all existing dependency-tree WIP and other
+worktrees; no compiler changes or push. Verify locked metadata, retained package
+identity, adapter/reference tests, formatting, Clippy and graph refresh under
+the shared guarded runner before any completion claim.
+
+Follow-up removes24 tracked files (2939 lines), four unused local packages,
+and the build-rs/unicode-ident workspace declarations. The pinned registry
+home0.5.11 and all other retained package identities are unchanged: comparison
+against HEAD finds exactly four removed name/version pairs and no additions.
+Root licenses/notices remain; removed package-local licenses were duplicate
+symlinks. README/TODO and the credential overview explain the retained boundary.
+
+Guard2991399 completed exited/success/0, peak1019822080 bytes:159 unignored
+library tests, all40 executable/source/toolchain integration tests (including
+actual Sioxc and Cargo reference build/test/doctest), all11 shared native work
+tests, seven manual-generator tests, unchanged manual regeneration, formatting
+and strict relevant-target Clippy. Refreshed scoped AST7059/18087; no semantic
+API calls. Removed the last unused unicode-ident workspace declaration after
+that gate, then guard2998735 completed exited/success/0, peak1064230912:
+locked offline full metadata, all188 library tests with native ignored tests
+explicitly enabled, formatting and strict relevant-target Clippy pass. Across
+the two gates, all228 adapter tests and seven manual tests pass. Existing
+dependency-tree WIP is preserved, not included in a commit. No compiler edits,
+new dependencies, full-upstream-suite/cross-platform claim, commit or push.

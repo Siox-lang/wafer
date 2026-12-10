@@ -1,7 +1,8 @@
 //! Implementation of `cargo tree`.
+// Modified for Wafer: share graph resolution/rendering with native compiler facts.
 
 use self::format::Pattern;
-use crate::core::compiler::{CompileKind, RustcTargetData};
+use crate::core::compiler::{CompileKind, PlatformData, RustcTargetData, SioxcTargetData};
 use crate::core::dependency::DepKind;
 use crate::core::resolver::{ForceAllTargets, HasDevUnits, features::CliFeatures};
 use crate::core::{Package, PackageId, PackageIdSpec, PackageIdSpecQuery, Workspace};
@@ -147,7 +148,11 @@ pub fn build_and_print(ws: &Workspace<'_>, opts: &TreeOptions) -> CargoResult<()
     // TODO: Target::All is broken with -Zfeatures=itarget. To handle that properly,
     // `FeatureResolver` will need to be taught what "all" means.
     let requested_kinds = CompileKind::from_requested_targets(ws.gctx(), &requested_targets)?;
-    let mut target_data = RustcTargetData::new(ws, &requested_kinds)?;
+    let mut target_data: Box<dyn PlatformData + '_> = if ws.gctx().is_wafer() {
+        Box::new(SioxcTargetData::new(ws, &requested_kinds)?)
+    } else {
+        Box::new(RustcTargetData::new(ws, &requested_kinds)?)
+    };
     let specs = opts.packages.to_package_id_specs(ws)?;
     let has_dev = if opts
         .edge_kinds
@@ -165,7 +170,7 @@ pub fn build_and_print(ws: &Workspace<'_>, opts: &TreeOptions) -> CargoResult<()
     let dry_run = false;
     let ws_resolve = ops::resolve_ws_with_opts(
         ws,
-        &mut target_data,
+        target_data.as_mut(),
         &requested_kinds,
         &opts.cli_features,
         &specs,
@@ -191,7 +196,7 @@ pub fn build_and_print(ws: &Workspace<'_>, opts: &TreeOptions) -> CargoResult<()
             &resolved_features,
             &specs,
             &opts.cli_features,
-            &target_data,
+            target_data.as_ref(),
             &requested_kinds,
             package_map.clone(),
             opts,

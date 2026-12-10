@@ -96,7 +96,7 @@ pub fn main(gctx: &mut GlobalContext) -> CliResult {
             && (!wafer_builtin_supported(cmd)
                 || (cmd == "build" && !subcommand_args.flag("unit-graph")))
         {
-            return Err(anyhow::format_err!("Wafer's `{cmd}` adapter is not implemented yet; supported commands are help, locate-project, metadata, generate-lockfile, update, build --unit-graph (planning only) and installed wafer-* commands").into());
+            return Err(anyhow::format_err!("Wafer's `{cmd}` adapter is not implemented yet; supported commands are help, locate-project, metadata, tree, generate-lockfile, update, build --unit-graph (planning only) and installed wafer-* commands").into());
         }
         configure_gctx(
             gctx,
@@ -222,7 +222,7 @@ fn print_list(gctx: &GlobalContext, is_verbose: bool) {
 pub(super) fn wafer_builtin_supported(cmd: &str) -> bool {
     matches!(
         cmd,
-        "locate-project" | "generate-lockfile" | "metadata" | "update" | "build" | "help"
+        "locate-project" | "generate-lockfile" | "metadata" | "tree" | "update" | "build" | "help"
     )
 }
 
@@ -738,7 +738,8 @@ See '<cyan,bold>cargo help</> <cyan><<command>></>' for more information on a sp
         .subcommands(commands::builtin());
     if gctx.is_wafer() {
         command.mut_subcommand("help", |command| command.about("Display help for a Wafer command"))
-            .help_template("Wafer — Cargo-based Siox project tool (bootstrap)\n\nUsage: {usage}\n\nOptions:\n{options}\n\nSupported Commands:\n    help [COMMAND]\n    locate-project\n    metadata [--no-deps]\n    generate-lockfile\n    update (path/Git lockfile only)\n    build --unit-graph -Zunstable-options (planning only)\n\nInstalled wafer-* commands are available through PATH or WAFER_HOME/bin.\nmetadata --no-deps needs no compiler; full metadata and unit graphs query Sioxc.\nCompilation and registry adapters are not implemented yet.\n")
+            .mut_subcommand("tree", |command| command.after_help("Run `wafer help tree` for more detailed information.\n"))
+            .help_template("Wafer — Cargo-based Siox project tool (bootstrap)\n\nUsage: {usage}\n\nOptions:\n{options}\n\nSupported Commands:\n    help [COMMAND]\n    locate-project\n    metadata [--no-deps]\n    tree (path/Git dependency graph)\n    generate-lockfile\n    update (path/Git lockfile only)\n    build --unit-graph -Zunstable-options (planning only)\n\nInstalled wafer-* commands are available through PATH or WAFER_HOME/bin.\nmetadata --no-deps needs no compiler; full metadata, tree and unit graphs query Sioxc.\nCompilation and registry adapters are not implemented yet.\n")
     } else {
         command
     }

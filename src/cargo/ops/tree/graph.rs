@@ -1,7 +1,8 @@
 //! Code for building the graph used by `cargo tree`.
+// Modified for Wafer: consume shared platform facts, not Rust-specific probes.
 
 use super::TreeOptions;
-use crate::core::compiler::{CompileKind, RustcTargetData};
+use crate::core::compiler::{CompileKind, PlatformData};
 use crate::core::dependency::DepKind;
 use crate::core::resolver::Resolve;
 use crate::core::resolver::features::{CliFeatures, FeaturesFor, ResolvedFeatures};
@@ -364,7 +365,7 @@ pub fn build<'a>(
     resolved_features: &ResolvedFeatures,
     specs: &[PackageIdSpec],
     cli_features: &CliFeatures,
-    target_data: &RustcTargetData<'_>,
+    target_data: &dyn PlatformData,
     requested_kinds: &[CompileKind],
     package_map: HashMap<PackageId, &'a Package>,
     opts: &TreeOptions,
@@ -409,7 +410,7 @@ fn add_pkg(
     resolved_features: &ResolvedFeatures,
     package_id: PackageId,
     features_for: FeaturesFor,
-    target_data: &RustcTargetData<'_>,
+    target_data: &dyn PlatformData,
     requested_kind: CompileKind,
     opts: &TreeOptions,
 ) -> NodeId {

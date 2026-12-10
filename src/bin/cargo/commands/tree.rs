@@ -1,4 +1,5 @@
 use crate::cli;
+// Modified for Wafer: preserve shared command behavior with tool-specific version branding.
 use crate::command_prelude::*;
 use anyhow::{bail, format_err};
 use cargo::core::dependency::DepKind;
@@ -123,6 +124,11 @@ pub fn exec(gctx: &mut GlobalContext, args: &ArgMatches) -> CliResult {
     if args.flag("version") {
         let verbose = args.verbose() > 0;
         let version = cli::get_version_string(verbose);
+        let version = if gctx.is_wafer() {
+            version.replacen("cargo ", "wafer ", 1)
+        } else {
+            version
+        };
         cargo::drop_print!(gctx, "{}", version);
         return Ok(());
     }
