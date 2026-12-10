@@ -1287,3 +1287,16 @@ explicitly enabled, formatting and strict relevant-target Clippy pass. Across
 the two gates, all228 adapter tests and seven manual tests pass. Existing
 dependency-tree WIP is preserved, not included in a commit. No compiler edits,
 new dependencies, full-upstream-suite/cross-platform claim, commit or push.
+
+## 2026-12-10 — Claude: committed, verified and pushed (owner request)
+
+Owner asked to continue Wafer and push when green. Committed the two verified
+Oct-16/17 chunks as 1ace3c70b (package cleanup) and 63205c57a (native tree),
+credited to Codex. The sioxc query contract is now on sioxc main as #879
+(-vV, --print target-triple|cfg|linker|linker-env|file-names, --dep-info).
+Gate against that build: fmt; 188 lib tests with --include-ignored; all 40
+integration tests (wafer_sources, wafer, wafer_lockfile, wafer_metadata,
+sioxc_toolchain) with --include-ignored; strict adapter clippy; mdman and
+validate-man — all green. Pushed feat/siox-adapter. Pre-commit state is kept
+locally as branch snapshot/siox-adapter-wip-20261210. Next compiler pieces
+(--module, --test-source, --emit test-plan) are still unlanded in sioxc.
