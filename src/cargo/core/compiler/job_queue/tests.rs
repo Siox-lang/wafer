@@ -317,3 +317,49 @@ fn native_failure_blocks_dependents_and_rust_only_diagnostic_servers_are_rejecte
         );
     }
 }
+
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
+fn native_dependencies_are_source_modules_with_their_submodules() {
+    // The controller imports `left::seven`, which `left` builds from its own
+    // submodule `left::inner`; the dependency's test must not run in the
+    // controller's harness.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let context = fixture(root);
+    std::fs::write(
+        root.join("left/src/lib.siox"),
+        "module left; use left::inner::base; pub fn seven() -> integer { return base() + 1; } \
+         entity Design { value: integer out } impl Design { value = seven(); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("left/src/inner.siox"),
+        "module left::inner; pub fn base() -> integer { return 6; } \
+         #[test] entity LeftOnly {} impl LeftOnly { process { assert!(false, \"dependency test ran\"); } }\n",
+    )
+    .unwrap();
+    let ws = crate::core::Workspace::new(&root.join("Wafer.toml"), &context).unwrap();
+    let mut options = CompileOptions::new(&context, UserIntent::Build).unwrap();
+    options.filter = CompileFilter::lib_only();
+    let interner = UnitInterner::new();
+    let mut bcx = create_sioxc_bcx(&ws, &options, &interner).unwrap();
+    test_root(&mut bcx, &interner);
+    std::fs::write(
+        root.join("src/lib.siox"),
+        "module controller; use left::seven; \
+         #[test] entity Uses {} impl Uses { process { assert!(seven() == 7, \"seven\"); } }\n",
+    )
+    .unwrap();
+    let (result, _, outputs) = run(&bcx, 1, false, false);
+    result.unwrap();
+    let output = std::process::Command::new(&outputs["controller"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("Uses") && !stdout.contains("LeftOnly"),
+        "{stdout}"
+    );
+}

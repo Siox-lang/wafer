@@ -244,6 +244,43 @@ fn shared_compile_entry_uses_real_target_flags_sidecars_and_uplift_on_dirty_and_
 
 #[test]
 #[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
+fn enabled_features_reach_sioxc_cfg() {
+    // `broken` exists only without `fast`; with the default feature on, real
+    // Sioxc must drop it, so a successful build proves the cfg arrived.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let context = fixture(root, &[]);
+    fs::write(
+        root.join("Wafer.toml"),
+        "[package]\nname='device'\nversion='1.0.0'\nautolib=false\n[features]\ndefault=['fast']\nfast=[]\nwide=[]\n[[bin]]\nname='chip'\npath='rtl/chip.siox'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("rtl/chip.siox"),
+        "module chip; #[cfg(not(feature = \"fast\"))] fn broken() -> integer { return nowhere(); } \
+         entity First { value: integer out } impl First { value = 7; }\n",
+    )
+    .unwrap();
+    let ws = crate::core::Workspace::new(&root.join("Wafer.toml"), &context).unwrap();
+    let mut options = CompileOptions::new(&context, UserIntent::Build).unwrap();
+    options.build_config.jobs = 1;
+    options.filter = CompileFilter::single_bin("chip".into());
+    let interner = UnitInterner::new();
+    let bcx = create_sioxc_bcx(&ws, &options, &interner).unwrap();
+    let recorded = Arc::new(NativeExecutor::default());
+    let executor: Arc<dyn Executor> = recorded.clone();
+    BuildRunner::new(&bcx).unwrap().compile(&executor).unwrap();
+    let invocations = recorded.invocations.lock().unwrap();
+    assert!(
+        invocations[0]
+            .windows(2)
+            .any(|args| args == [OsString::from("--cfg"), OsString::from("feature=\"fast\"")])
+    );
+    assert!(!invocations[0].iter().any(|arg| arg == "feature=\"wide\""));
+}
+
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
 fn owned_output_flags_are_rejected_before_creating_native_build_layouts() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

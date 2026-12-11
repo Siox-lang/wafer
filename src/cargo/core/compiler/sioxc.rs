@@ -7,7 +7,7 @@ use super::{
 use crate::util::CargoResult;
 use cargo_util::paths;
 use cargo_util_schemas::manifest::TomlDebugInfo;
-use std::{fs, sync::Arc};
+use std::{collections::HashSet, ffi::OsString, fs, sync::Arc};
 
 /// Only forward known compiler options; Wafer owns all source/output/mode arguments.
 pub(super) fn validate_flags(flags: &[String], mode: CompileMode) -> CargoResult<()> {
@@ -123,6 +123,38 @@ pub(crate) fn prepare(
         runner.is_primary_package(unit),
         runner.bcx.ws.is_member(&unit.pkg),
     )?;
+    // Every transitive library dependency is supplied as source by its own
+    // library name: Sioxc checks the name against the file's `module` line and
+    // finds the library's submodules beside its root. Unlike rustc's `-L`,
+    // dependencies of dependencies must be named too.
+    let mut modules = Vec::new();
+    let mut seen = HashSet::new();
+    let mut pending: Vec<Unit> = runner
+        .unit_deps(unit)
+        .iter()
+        .map(|dep| dep.unit.clone())
+        .collect();
+    while let Some(dependency) = pending.pop() {
+        if !seen.insert(dependency.clone()) {
+            continue;
+        }
+        if dependency.target.is_lib() {
+            if let Some(path) = dependency.target.src_path().path() {
+                let mut module = OsString::from(dependency.target.crate_name());
+                module.push("=");
+                module.push(path);
+                modules.push(module);
+            }
+        }
+        pending.extend(
+            runner
+                .unit_deps(&dependency)
+                .iter()
+                .map(|dep| dep.unit.clone()),
+        );
+    }
+    modules.sort();
+    modules.dedup();
     command
         .arg(source)
         .arg("--emit=object")
@@ -130,6 +162,11 @@ pub(crate) fn prepare(
         .arg(&output)
         .arg("--dep-info")
         .arg(&raw);
+    for module in modules {
+        command.arg("--module").arg(module);
+    }
+    // Enabled features reach `#[cfg(feature = "..")]` exactly as for rustc.
+    command.args(&super::features_args(unit));
     if !unit
         .rustflags
         .iter()
