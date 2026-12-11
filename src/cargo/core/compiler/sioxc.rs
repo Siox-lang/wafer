@@ -141,34 +141,46 @@ pub(crate) fn prepare(
     // library name: Sioxc checks the name against the file's `module` line and
     // finds the library's submodules beside its root. Unlike rustc's `-L`,
     // dependencies of dependencies must be named too.
+    // Each dependency is compiled under its own features (`--module-cfg`),
+    // as rustc compiles each crate under its own `--cfg`.
     let mut modules = Vec::new();
+    let mut module_cfgs = Vec::new();
     let mut seen = HashSet::new();
-    let mut pending: Vec<Unit> = runner
-        .unit_deps(unit)
-        .iter()
-        .map(|dep| dep.unit.clone())
-        .collect();
-    while let Some(dependency) = pending.pop() {
+    let mut pending: Vec<&super::UnitDep> = runner.unit_deps(unit).iter().collect();
+    while let Some(edge) = pending.pop() {
+        let dependency = &edge.unit;
+        if !dependency.target.is_lib() {
+            continue;
+        }
+        // A Siox library's name is the `module` line in its source, so a
+        // dependent cannot refer to it under another name.
+        anyhow::ensure!(
+            edge.extern_crate_name.as_str() == dependency.target.crate_name(),
+            "dependency `{}` is renamed to `{}`, but a Siox library is named by its `module` \
+             declaration; depend on it under its own name `{}`",
+            dependency.pkg.name(),
+            edge.extern_crate_name,
+            dependency.target.crate_name()
+        );
         if !seen.insert(dependency.clone()) {
             continue;
         }
-        if dependency.target.is_lib() {
-            if let Some(path) = dependency.target.src_path().path() {
-                let mut module = OsString::from(dependency.target.crate_name());
-                module.push("=");
-                module.push(path);
-                modules.push(module);
+        if let Some(path) = dependency.target.src_path().path() {
+            let name = dependency.target.crate_name();
+            let mut module = OsString::from(&name);
+            module.push("=");
+            module.push(path);
+            modules.push(module);
+            for feature in &dependency.features {
+                module_cfgs.push(OsString::from(format!("{name}=feature=\"{feature}\"")));
             }
         }
-        pending.extend(
-            runner
-                .unit_deps(&dependency)
-                .iter()
-                .map(|dep| dep.unit.clone()),
-        );
+        pending.extend(runner.unit_deps(dependency).iter());
     }
     modules.sort();
     modules.dedup();
+    module_cfgs.sort();
+    module_cfgs.dedup();
     command
         .arg(source)
         .arg("--emit=object")
@@ -178,6 +190,12 @@ pub(crate) fn prepare(
         .arg(&raw);
     for module in modules {
         command.arg("--module").arg(module);
+    }
+    for option in module_cfgs {
+        command.arg("--module-cfg").arg(option);
+    }
+    if unit.target.is_lib() && unit.mode == CompileMode::Build {
+        command.arg("--crate-type").arg("lib");
     }
     // Enabled features reach `#[cfg(feature = "..")]` exactly as for rustc.
     command.args(&super::features_args(unit));

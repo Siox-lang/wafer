@@ -224,7 +224,6 @@ fn wafer_plugin_alias_help_and_listing_do_not_unlock_unsupported_builtins() {
         vec!["publish"],
         vec!["blocked"],
         vec!["help", "publish"],
-        vec!["build"],
         vec!["c"],
         vec!["anything.rs"],
     ] {
@@ -356,9 +355,7 @@ fn wafer_bootstrap_brands_and_rejects_unadapted_operations_before_side_effects()
         list.contains("locate-project") && list.contains("update") && !list.contains("publish")
     );
     for args in [
-        vec!["build"],
         vec!["check"],
-        vec!["test"],
         vec!["fetch"],
         vec!["update", "--breaking"],
         vec!["clean"],
@@ -883,7 +880,7 @@ fn wafer_reuses_config_precedence_aliases_and_tool_specific_environment_keys() {
         root.join("Wafer.toml")
     );
     let output = command(WAFER, root, &["probe"])
-        .env("WAFER_ALIAS_PROBE", "build")
+        .env("WAFER_ALIAS_PROBE", "publish")
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -897,10 +894,67 @@ fn cargo_fix_environment_cannot_bypass_the_wafer_compiler_guard() {
         .env("__CARGO_FIX_PLZ", "127.0.0.1:1")
         .output()
         .unwrap();
+    // Wafer never becomes cargo-fix's rustc proxy: this is an ordinary
+    // build, which fails here for want of a manifest.
     assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("Wafer's `build` adapter is not implemented")
-    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("could not find `Wafer.toml`"), "{stderr}");
     assert!(!dir.path().join("target").exists());
+}
+
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
+fn wafer_builds_and_tests_a_workspace_from_the_command_line() {
+    // The everyday loop: a library with a feature-gated function, a board
+    // binary depending on it with the feature on, `wafer build` and
+    // `wafer test` (the binary has no tests and reports none).
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "Wafer.toml",
+        "[workspace]\nmembers=['alu','board']\nresolver='3'\n",
+    );
+    write(
+        root,
+        "alu/Wafer.toml",
+        "[package]\nname='alu'\nversion='0.1.0'\n[features]\nfast=[]\n",
+    );
+    write(
+        root,
+        "alu/src/lib.siox",
+        "module alu; #[cfg(feature = \"fast\")] pub fn add(a: integer, b: integer) -> integer { return a + b; }\n\
+         #[cfg(test)] #[test] entity AddTest {}\n\
+         #[cfg(test)] impl AddTest { process { assert!(1 + 1 == 2, \"sum\"); } }\n",
+    );
+    write(
+        root,
+        "board/Wafer.toml",
+        "[package]\nname='board'\nversion='0.1.0'\n[dependencies]\nalu={path='../alu',features=['fast']}\n",
+    );
+    write(
+        root,
+        "board/src/main.siox",
+        "module board; use alu::add; entity Board { y: integer out } impl Board { y = add(1, 2); }\n",
+    );
+    #[allow(clippy::disallowed_methods)]
+    let tool = |name: &str| std::env::var_os(name).unwrap_or_else(|| panic!("set {name}"));
+    let mut flags = std::ffi::OsString::from("--std ");
+    flags.push(tool("WAFER_TEST_STD"));
+    let run = |args: &[&str]| {
+        command(WAFER, root, args)
+            .env("SIOXC", tool("WAFER_TEST_SIOXC"))
+            .env("SIOXCFLAGS", &flags)
+            // Sioxc finds the native linker for test binaries on PATH.
+            .env("PATH", tool("PATH"))
+            .output()
+            .unwrap()
+    };
+    success(run(&["build"]));
+    assert!(root.join("target/debug/board.o").is_file());
+    let tests = success(run(&["test"]));
+    assert!(tests.contains("test alu::AddTest ... ok"), "{tests}");
+    assert!(tests.contains("running 0 tests"), "{tests}");
+    success(run(&["build", "--release"]));
+    assert!(root.join("target/release/board.o").is_file());
 }

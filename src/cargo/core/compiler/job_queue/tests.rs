@@ -327,10 +327,22 @@ fn native_dependencies_are_source_modules_with_their_submodules() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let context = fixture(root);
+    // `left` is functions only (a library needs no top), and `seven` exists
+    // only under the `odd` feature the controller enables for it.
+    std::fs::write(
+        root.join("left/Wafer.toml"),
+        "[package]\nname='left'\nversion='1.0.0'\n[features]\nodd=[]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("Wafer.toml"),
+        "[package]\nname='controller'\nversion='1.0.0'\n[dependencies]\nleft={path='left',features=['odd']}\nright={path='right'}\n",
+    )
+    .unwrap();
     std::fs::write(
         root.join("left/src/lib.siox"),
-        "module left; use left::inner::base; pub fn seven() -> integer { return base() + 1; } \
-         entity Design { value: integer out } impl Design { value = seven(); }\n",
+        "module left; use left::inner::base; \
+         #[cfg(feature = \"odd\")] pub fn seven() -> integer { return base() + 1; }\n",
     )
     .unwrap();
     std::fs::write(
