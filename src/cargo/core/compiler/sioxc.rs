@@ -83,9 +83,9 @@ pub(super) fn validate<T: UnitTargetData>(
         "Sioxc build.warnings policies require structured diagnostics; use native lint flags instead"
     );
     anyhow::ensure!(
-        unit.profile.opt_level.as_str() == "0"
-            && unit.profile.debuginfo.into_inner() == TomlDebugInfo::Full,
-        "Sioxc currently supports opt-level=0 with full debug info; other Cargo optimization/debug profiles need compiler support"
+        debug_build(unit).is_some(),
+        "Sioxc supports two profile shapes: opt-level=0 with full debug info (dev: `--debug`) \
+         or an optimizing opt-level without debug info (release); other combinations need compiler support"
     );
     anyhow::ensure!(
         unit.profile.codegen_backend.is_none()
@@ -97,6 +97,20 @@ pub(super) fn validate<T: UnitTargetData>(
         "Sioxc does not support Rust-specific backend/codegen/profile flags"
     );
     Ok(())
+}
+
+/// `Some(true)` for a debug build (`--debug`: Siox DWARF, no optimization),
+/// `Some(false)` for an optimized one without debug info (Sioxc's default),
+/// `None` for a profile Sioxc cannot express.
+fn debug_build(unit: &Unit) -> Option<bool> {
+    match (
+        unit.profile.opt_level.as_str() == "0",
+        unit.profile.debuginfo.into_inner(),
+    ) {
+        (true, TomlDebugInfo::Full) => Some(true),
+        (false, TomlDebugInfo::None) => Some(false),
+        _ => None,
+    }
 }
 
 /// Prepare real native compilation; the common pipeline owns fingerprints and uplift.
@@ -167,10 +181,11 @@ pub(crate) fn prepare(
     }
     // Enabled features reach `#[cfg(feature = "..")]` exactly as for rustc.
     command.args(&super::features_args(unit));
-    if !unit
-        .rustflags
-        .iter()
-        .any(|flag| matches!(flag.as_str(), "--debug" | "-g"))
+    if debug_build(unit) == Some(true)
+        && !unit
+            .rustflags
+            .iter()
+            .any(|flag| matches!(flag.as_str(), "--debug" | "-g"))
     {
         command.arg("--debug");
     }

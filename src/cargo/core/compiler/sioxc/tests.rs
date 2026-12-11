@@ -230,14 +230,34 @@ fn shared_compile_entry_uses_real_target_flags_sidecars_and_uplift_on_dirty_and_
     );
     drop(probe);
     drop(bcx);
+    // Release optimizes without debug info: Sioxc's default, so no `--debug`.
     options.build_config.requested_profile = "release".into();
+    recorded
+        .replace_with_directory
+        .store(false, Ordering::SeqCst);
+    crate::ops::compile_with_exec(&ws, &options, &executor).unwrap();
+    {
+        let invocations = recorded.invocations.lock().unwrap();
+        assert_eq!(invocations.len(), 4);
+        assert!(!invocations[3].iter().any(|arg| arg == "--debug"));
+    }
+    assert!(root.join("target/release/chip.o").is_file());
+    // Optimized code with debug info is not expressible yet: rejected before
+    // the compiler runs.
+    let manifest = fs::read_to_string(root.join("Wafer.toml")).unwrap();
+    fs::write(
+        root.join("Wafer.toml"),
+        format!("{manifest}[profile.release]\ndebug = true\n"),
+    )
+    .unwrap();
+    let ws = crate::core::Workspace::new(&root.join("Wafer.toml"), &context).unwrap();
     let error = crate::ops::compile_with_exec(&ws, &options, &executor)
         .err()
         .unwrap();
-    assert!(error.to_string().contains("opt-level=0"));
+    assert!(error.to_string().contains("two profile shapes"), "{error}");
     assert_eq!(
         recorded.invocations.lock().unwrap().len(),
-        3,
+        4,
         "unsupported profile invoked compiler"
     );
 }
