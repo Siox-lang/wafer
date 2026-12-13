@@ -1,5 +1,5 @@
 use cargo::{
-    core::Shell,
+    core::{Shell, compiler::CompileMode},
     util::{GlobalContext, Sioxc},
 };
 
@@ -20,12 +20,22 @@ fn query_actual_sioxc_without_compiling_or_creating_artifacts() {
     assert!(!compiler.host_cfg.is_empty());
     let input = root.path().join("missing.siox");
     assert_eq!(
-        compiler.output_filename(&input, false, &context).unwrap(),
+        compiler
+            .output_filename(&input, CompileMode::Build, &context)
+            .unwrap(),
         "missing.o"
     );
     assert_eq!(
-        compiler.output_filename(&input, true, &context).unwrap(),
+        compiler
+            .output_filename(&input, CompileMode::Test, &context)
+            .unwrap(),
         "missing.test"
+    );
+    assert_eq!(
+        compiler
+            .output_filename(&input, CompileMode::Check { test: false }, &context)
+            .unwrap(),
+        "missing.smeta"
     );
     assert!(!input.exists());
     assert!(!root.path().join("missing.o").exists());
@@ -101,7 +111,7 @@ fn native_identity_tracks_executable_bytes_not_path_size_mtime_or_release() {
     assert_ne!(selected.fingerprint(), changed.fingerprint());
     assert_eq!(
         selected
-            .output_filename(&root.join("missing.siox"), false, &context)
+            .output_filename(&root.join("missing.siox"), CompileMode::Build, &context)
             .unwrap(),
         "missing.o"
     );

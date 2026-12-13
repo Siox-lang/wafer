@@ -298,8 +298,8 @@ fn collect_statuses(
 
         let rel_path = gix::path::from_bstr(status.location());
         let path = workdir.join(&rel_path);
-        // It is OK to include Cargo.lock even if it is ignored.
-        if path.ends_with("Cargo.lock")
+        // It is OK to include Cargo.lock (Wafer.lock) even if it is ignored.
+        if (path.ends_with("Cargo.lock") || path.ends_with("Wafer.lock"))
             && matches!(
                 &status,
                 gix::status::Item::IndexWorktree(

@@ -286,8 +286,7 @@ fn native_tree_rejects_cross_targets_and_registries_without_rust_probes_or_conne
         let output = command(WAFER, root, &["tree"]).output().unwrap();
         assert!(!output.status.success());
         assert!(
-            String::from_utf8_lossy(&output.stderr)
-                .contains("registry/source adapter is not implemented"),
+            String::from_utf8_lossy(&output.stderr).contains("Wafer has no public registry"),
             "{output:?}"
         );
         assert!(

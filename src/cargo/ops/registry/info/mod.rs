@@ -52,6 +52,8 @@ pub fn info(
     // or if the command is not called within the workspace, then fallback to the global Rust version.
     let rustc_version = match msrv_from_nearest_manifest_path_or_ws {
         Some(msrv) => msrv,
+        // Siox packages have no Rust version to match: the newest is shown.
+        None if gctx.is_wafer() => semver::Version::new(0, 0, 0).into(),
         None => {
             let current_rustc = gctx.load_global_rustc(ws.as_ref())?.version;
             // Remove any pre-release identifiers for easier comparison.

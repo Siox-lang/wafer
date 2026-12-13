@@ -2133,6 +2133,18 @@ impl GlobalContext {
     pub fn crates_io_source_id(&self) -> CargoResult<SourceId> {
         let source_id = self.crates_io_source_id.try_borrow_with(|| {
             self.check_registry_index_not_set()?;
+            // Wafer has no public registry: a dependency with only a version,
+            // and `publish`/`search` without `--registry`, use the registry
+            // `registry.default` names. Without one, the crates.io id stays a
+            // placeholder that is refused when loaded (an unused optional
+            // dependency never is), so crates.io is never contacted.
+            if self.wafer {
+                if let Some(name) = self.get::<Option<String>>("registry.default")? {
+                    if name != CRATES_IO_REGISTRY {
+                        return SourceId::alt_registry(self, &name);
+                    }
+                }
+            }
             let url = CRATES_IO_INDEX.into_url().unwrap();
             SourceId::for_alt_registry(&url, CRATES_IO_REGISTRY)
         })?;

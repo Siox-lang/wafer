@@ -66,11 +66,6 @@ pub fn main(gctx: &mut GlobalContext) -> CliResult {
         // Don't let config errors get in the way of parsing arguments
         let _ = configure_gctx(gctx, &expanded_args, None, global_args, None);
         let version = get_version_string(is_verbose);
-        let version = if gctx.is_wafer() {
-            version.replacen("cargo ", "wafer ", 1)
-        } else {
-            version
-        };
         drop_print!(gctx, "{}", version);
     } else if let Some(code) = expanded_args.get_one::<String>("explain") {
         // Don't let config errors get in the way of parsing arguments
@@ -92,7 +87,12 @@ pub fn main(gctx: &mut GlobalContext) -> CliResult {
         };
         let exec = Exec::infer(cmd)?;
         if gctx.is_wafer() && !matches!(&exec, Exec::External(_)) && !wafer_builtin_supported(cmd) {
-            return Err(anyhow::format_err!("Wafer's `{cmd}` adapter is not implemented yet; supported commands are help, locate-project, metadata, tree, generate-lockfile, update, build, test and installed wafer-* commands").into());
+            return Err(anyhow::format_err!(
+                "Wafer's `{cmd}` adapter is not implemented yet{}; supported commands are {} and installed wafer-* commands",
+                wafer_unsupported_reason(cmd),
+                WAFER_BUILTINS.join(", ")
+            )
+            .into());
         }
         configure_gctx(
             gctx,
@@ -215,23 +215,60 @@ fn print_list(gctx: &GlobalContext, is_verbose: bool) {
     }
 }
 
+/// Built-in commands adapted for Siox; the rest are refused before side effects.
+const WAFER_BUILTINS: &[&str] = &[
+    "help",
+    "locate-project",
+    "metadata",
+    "tree",
+    "update",
+    "new",
+    "init",
+    "check",
+    "build",
+    "test",
+    "clean",
+    "add",
+    "remove",
+    "pkgid",
+    "vendor",
+    "verify-project",
+    "read-manifest",
+    "version",
+    "package",
+    "publish",
+    "search",
+    "login",
+    "logout",
+    "owner",
+    "yank",
+    "info",
+    "fetch",
+    "generate-lockfile",
+];
+
+/// Why a Cargo command has no Siox meaning yet.
+fn wafer_unsupported_reason(cmd: &str) -> &'static str {
+    match cmd {
+        "run" | "install" | "uninstall" => {
+            ": a Siox binary target is a hardware design object, not a program; \
+             simulate it with `#[test]` entities and `wafer test`"
+        }
+        "bench" => ": Siox has no benchmarks; use `wafer test`",
+        "doc" | "rustdoc" => ": Siox has no documentation generator yet",
+        "rustc" => ": pass compiler flags with `SIOXCFLAGS`",
+        _ => "",
+    }
+}
+
 pub(super) fn wafer_builtin_supported(cmd: &str) -> bool {
-    matches!(
-        cmd,
-        "locate-project"
-            | "generate-lockfile"
-            | "metadata"
-            | "tree"
-            | "update"
-            | "build"
-            | "test"
-            | "help"
-    )
+    WAFER_BUILTINS.contains(&cmd)
 }
 
 pub fn get_version_string(is_verbose: bool) -> String {
     let version = cargo::version();
-    let mut version_string = format!("cargo {}\n", version);
+    // `cargo` or `wafer`, whichever binary this is.
+    let mut version_string = format!("{} {}\n", env!("CARGO_BIN_NAME"), version);
     if is_verbose {
         version_string.push_str(&format!("release: {}\n", version.version));
         if let Some(ref ci) = version.commit_info {
@@ -742,7 +779,7 @@ See '<cyan,bold>cargo help</> <cyan><<command>></>' for more information on a sp
     if gctx.is_wafer() {
         command.mut_subcommand("help", |command| command.about("Display help for a Wafer command"))
             .mut_subcommand("tree", |command| command.after_help("Run `wafer help tree` for more detailed information.\n"))
-            .help_template("Wafer — Cargo-based Siox project tool (bootstrap)\n\nUsage: {usage}\n\nOptions:\n{options}\n\nSupported Commands:\n    help [COMMAND]\n    locate-project\n    metadata [--no-deps]\n    tree (path/Git dependency graph)\n    generate-lockfile\n    update (path/Git lockfile only)\n    build [--release] [--features ..] [-p ..]\n    test [FILTER] [-- -o trace.vcd]\n    build --unit-graph -Zunstable-options (planning)\n\nInstalled wafer-* commands are available through PATH or WAFER_HOME/bin.\nmetadata --no-deps needs no compiler; everything else queries or runs Sioxc.\nDependencies are path or Git sources; registries are not implemented yet.\n")
+            .help_template("Wafer — Cargo-based Siox project tool (bootstrap)\n\nUsage: {usage}\n\nOptions:\n{options}\n\nSupported Commands:\n    help [COMMAND]\n    new / init [--lib]\n    locate-project\n    metadata [--no-deps]\n    tree (path/Git dependency graph)\n    generate-lockfile\n    update (path/Git lockfile only)\n    check [--features ..] [-p ..]\n    build [--release] [--features ..] [-p ..]\n    test [FILTER] [-- -o trace.vcd]\n    clean / add / remove / pkgid / vendor / verify-project / version\n    package / publish / search / info / owner / yank / login / logout (your registries)\n    fetch\n    build --unit-graph -Zunstable-options (planning)\n\nInstalled wafer-* commands are available through PATH or WAFER_HOME/bin.\nmetadata --no-deps needs no compiler; everything else queries or runs Sioxc.\nDependencies come from paths, Git or your own registries (`registry.default`); never crates.io.\n")
     } else {
         command
     }

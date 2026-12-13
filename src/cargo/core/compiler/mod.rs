@@ -1933,7 +1933,10 @@ fn on_stderr_line_inner(
     // otherwise it may have other output intermingled (think RUST_LOG or
     // something like that), so skip over everything that doesn't look like a
     // JSON message.
-    if options.native || !line.starts_with('{') {
+    if options.native {
+        return sioxc::on_diagnostic_line(state, line, package_id, manifest_path, target, options);
+    }
+    if !line.starts_with('{') {
         state.stderr(line.to_string())?;
         return Ok(true);
     }

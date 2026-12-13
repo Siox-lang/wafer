@@ -1,10 +1,12 @@
 //! Native Sioxc work, using Cargo's existing executor, input cache and artifact handling.
 
 use super::{
-    BuildContext, BuildRunner, CompileMode, Executor, MessageFormat, OutputOptions,
+    BuildContext, BuildRunner, CompileMode, Executor, JobState, MessageFormat, OutputOptions,
     SioxcTargetData, Unit, UnitTargetData, Work, fingerprint, on_stderr_line, on_stdout_line,
 };
+use crate::core::{PackageId, Target};
 use crate::util::CargoResult;
+use anyhow::Context as _;
 use cargo_util::paths;
 use cargo_util_schemas::manifest::TomlDebugInfo;
 use std::{collections::HashSet, ffi::OsString, fs, sync::Arc};
@@ -67,16 +69,15 @@ pub(super) fn validate<T: UnitTargetData>(
 ) -> CargoResult<()> {
     validate_flags(&unit.rustflags, unit.mode)?;
     anyhow::ensure!(
-        matches!(unit.mode, CompileMode::Build | CompileMode::Test),
+        matches!(
+            unit.mode,
+            CompileMode::Build | CompileMode::Test | CompileMode::Check { test: false }
+        ),
         "unsupported Sioxc compilation mode"
     );
     anyhow::ensure!(
         !bcx.build_config.build_plan && !bcx.build_config.dry_run,
         "Sioxc native work does not implement build-plan/dry-run execution"
-    );
-    anyhow::ensure!(
-        matches!(bcx.build_config.message_format, MessageFormat::Human),
-        "Sioxc native work currently supports human diagnostics only"
     );
     anyhow::ensure!(
         bcx.gctx.warning_handling()? == crate::util::context::WarningHandling::Warn,
@@ -137,12 +138,12 @@ pub(crate) fn prepare(
         runner.is_primary_package(unit),
         runner.bcx.ws.is_member(&unit.pkg),
     )?;
-    // Every transitive library dependency is supplied as source by its own
-    // library name: Sioxc checks the name against the file's `module` line and
-    // finds the library's submodules beside its root. Unlike rustc's `-L`,
-    // dependencies of dependencies must be named too.
-    // Each dependency is compiled under its own features (`--module-cfg`),
-    // as rustc compiles each crate under its own `--cfg`.
+    // Every transitive library dependency is supplied as source under the name
+    // its dependent gives it: its library name, or the key of a renamed
+    // dependency (`serial = { package = "my-uart" }`), which Sioxc mounts the
+    // library under. Unlike rustc's `-L`, dependencies of dependencies must be
+    // named too. Each dependency is compiled under its own features
+    // (`--module-cfg`), as rustc compiles each crate under its own `--cfg`.
     let mut modules = Vec::new();
     let mut module_cfgs = Vec::new();
     let mut seen = HashSet::new();
@@ -152,22 +153,12 @@ pub(crate) fn prepare(
         if !dependency.target.is_lib() {
             continue;
         }
-        // A Siox library's name is the `module` line in its source, so a
-        // dependent cannot refer to it under another name.
-        anyhow::ensure!(
-            edge.extern_crate_name.as_str() == dependency.target.crate_name(),
-            "dependency `{}` is renamed to `{}`, but a Siox library is named by its `module` \
-             declaration; depend on it under its own name `{}`",
-            dependency.pkg.name(),
-            edge.extern_crate_name,
-            dependency.target.crate_name()
-        );
-        if !seen.insert(dependency.clone()) {
+        let name = edge.extern_crate_name.as_str();
+        if !seen.insert((name, dependency.clone())) {
             continue;
         }
         if let Some(path) = dependency.target.src_path().path() {
-            let name = dependency.target.crate_name();
-            let mut module = OsString::from(&name);
+            let mut module = OsString::from(name);
             module.push("=");
             module.push(path);
             modules.push(module);
@@ -181,13 +172,21 @@ pub(crate) fn prepare(
     modules.dedup();
     module_cfgs.sort();
     module_cfgs.dedup();
+    let check = matches!(unit.mode, CompileMode::Check { .. });
     command
         .arg(source)
-        .arg("--emit=object")
+        .arg(if check {
+            "--emit=metadata"
+        } else {
+            "--emit=object"
+        })
         .arg("--out")
         .arg(&output)
         .arg("--dep-info")
-        .arg(&raw);
+        .arg(&raw)
+        // Wafer renders or forwards each diagnostic itself, as Cargo does
+        // rustc's (`on_stderr_line`).
+        .arg("--error-format=json");
     for module in modules {
         command.arg("--module").arg(module);
     }
@@ -200,6 +199,7 @@ pub(crate) fn prepare(
     // Enabled features reach `#[cfg(feature = "..")]` exactly as for rustc.
     command.args(&super::features_args(unit));
     if debug_build(unit) == Some(true)
+        && !check
         && !unit
             .rustflags
             .iter()
@@ -224,6 +224,7 @@ pub(crate) fn prepare(
     let package_id = unit.pkg.package_id();
     let manifest = unit.pkg.manifest_path().to_path_buf();
     let mode = unit.mode;
+    let package_name = unit.pkg.name();
     let exec = Arc::clone(exec);
     let compile = Work::new(move |state| {
         for path in [&output, &raw] {
@@ -242,7 +243,29 @@ pub(crate) fn prepare(
             mode,
             &mut |line| on_stdout_line(state, line, package_id, &target),
             &mut |line| on_stderr_line(state, line, package_id, &manifest, &target, &mut options),
-        )?;
+        )
+        // Cargo's summary for a failed rustc, from the diagnostics counted.
+        .map_err(|error| {
+            if options.errors_seen == 0 {
+                error
+            } else {
+                super::verbose_if_simple_exit_code(error)
+            }
+        })
+        .with_context(|| {
+            let warnings = match options.warnings_seen {
+                0 => String::new(),
+                1 => "; 1 warning emitted".to_string(),
+                count => format!("; {count} warnings emitted"),
+            };
+            let errors = match options.errors_seen {
+                0 => String::new(),
+                1 => " due to 1 previous error".to_string(),
+                count => format!(" due to {count} previous errors"),
+            };
+            let name = super::descriptive_pkg_name(&package_name, &target, &mode);
+            format!("could not compile {name}{errors}{warnings}")
+        })?;
         let metadata = fs::metadata(&output)?;
         anyhow::ensure!(
             metadata.is_file() && metadata.len() > 0,
@@ -267,6 +290,96 @@ pub(crate) fn prepare(
         Ok(())
     });
     Ok(compile)
+}
+
+/// One line of Sioxc's stderr: a JSON diagnostic (`--error-format=json`) is
+/// printed as its `rendered` text for human output, or wrapped as a
+/// `compiler-message` for `--message-format json`; other lines pass through.
+/// Returns whether the line is cached for replay.
+pub(super) fn on_diagnostic_line(
+    state: &JobState<'_, '_>,
+    line: &str,
+    package_id: PackageId,
+    manifest_path: &std::path::Path,
+    target: &Target,
+    options: &mut OutputOptions,
+) -> CargoResult<bool> {
+    #[derive(serde::Deserialize)]
+    struct Diagnostic {
+        #[serde(rename = "$message_type")]
+        message_type: String,
+        severity: String,
+        rendered: String,
+        suggestions: Vec<Suggestion>,
+        primary: Option<Location>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Location {
+        file_name: Option<String>,
+        line_start: Option<u64>,
+        column_start: Option<u64>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Suggestion {
+        applicability: String,
+    }
+    let diagnostic = match serde_json::from_str::<Diagnostic>(line) {
+        Ok(diagnostic) if diagnostic.message_type == "diagnostic" => diagnostic,
+        _ => {
+            state.stderr(line.to_string())?;
+            return Ok(true);
+        }
+    };
+    if !options.show_diagnostics {
+        return Ok(true);
+    }
+    match diagnostic.severity.as_str() {
+        "warning" => options.warnings_seen += 1,
+        "error" => options.errors_seen += 1,
+        _ => {}
+    }
+    match options.format {
+        MessageFormat::Human
+        | MessageFormat::Short
+        | MessageFormat::Json {
+            render_diagnostics: true,
+            ..
+        } => {
+            let mut rendered = diagnostic.rendered;
+            if options.format == MessageFormat::Short {
+                // rustc's short form: `file:line:column: headline`.
+                rendered.truncate(rendered.find('\n').unwrap_or(rendered.len()));
+                if let Some(Location {
+                    file_name: Some(file),
+                    line_start: Some(line),
+                    column_start: Some(column),
+                }) = diagnostic.primary
+                {
+                    rendered = format!("{file}:{line}:{column}: {rendered}");
+                }
+            }
+            if rendered.ends_with('\n') {
+                rendered.pop();
+            }
+            let fixable = diagnostic
+                .suggestions
+                .iter()
+                .any(|suggestion| suggestion.applicability == "MachineApplicable");
+            state.emit_diag(&diagnostic.severity, rendered, fixable)?;
+        }
+        MessageFormat::Json { .. } => {
+            let message = crate::util::machine_message::FromCompiler {
+                package_id: package_id.to_spec(),
+                manifest_path,
+                target,
+                message: serde_json::value::RawValue::from_string(line.to_string())?,
+            };
+            state.stdout(crate::util::machine_message::Message::to_json_string(
+                &message,
+            ))?;
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(test)]

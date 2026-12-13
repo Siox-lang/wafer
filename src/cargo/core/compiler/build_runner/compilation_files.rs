@@ -453,8 +453,10 @@ impl<'a, 'gctx: 'a> CompilationFiles<'a, 'gctx> {
     ) -> CargoResult<()> {
         if matches!(bcx.target_data.compiler(), CompilerRef::Sioxc(_)) {
             anyhow::ensure!(
-                matches!(unit.mode, CompileMode::Build | CompileMode::Test)
-                    && !unit.target.is_custom_build()
+                matches!(
+                    unit.mode,
+                    CompileMode::Build | CompileMode::Test | CompileMode::Check { test: false }
+                ) && !unit.target.is_custom_build()
                     && !unit.target.proc_macro()
                     && !unit.target.is_dylib()
                     && !unit.target.is_cdylib()
@@ -462,7 +464,7 @@ impl<'a, 'gctx: 'a> CompilationFiles<'a, 'gctx> {
                     && !unit.artifact.is_true()
                     && !unit.is_std
                     && !bcx.build_config.sbom,
-                "Sioxc artifact layout only supports native object and test outputs; Rust crate formats, check/doc/build-script/SBOM artifacts are unsupported"
+                "Sioxc artifact layout only supports native object and test outputs and checks; Rust crate formats, test checks and doc/build-script/SBOM artifacts are unsupported"
             );
         }
         Ok(())
@@ -581,11 +583,8 @@ impl<'a, 'gctx: 'a> CompilationFiles<'a, 'gctx> {
                 bcx.gctx,
             )?,
             CompilerRef::Sioxc(compiler) => {
-                let filename = compiler.output_filename(
-                    Path::new("___.siox"),
-                    unit.mode == CompileMode::Test,
-                    bcx.gctx,
-                )?;
+                let filename =
+                    compiler.output_filename(Path::new("___.siox"), unit.mode, bcx.gctx)?;
                 (
                     vec![FileType::from_compiler_filename(&filename, "___")?],
                     vec![],

@@ -166,6 +166,7 @@ fn get_name<'a>(path: &'a Path, opts: &'a NewOptions) -> CargoResult<&'a str> {
 
 /// See also `util::toml::embedded::sanitize_name`
 fn check_name(
+    wafer: bool,
     name: &str,
     show_name_help: bool,
     has_bin: bool,
@@ -202,7 +203,14 @@ fn check_name(
         anyhow::anyhow!("{err}{help}")
     })?;
 
-    if restricted_names::is_keyword(name) {
+    if wafer && SIOX_KEYWORDS.contains(&name.replace('-', "_").as_str()) {
+        anyhow::bail!(
+            "the name `{}` cannot be used as a package name, it is a Siox keyword{}",
+            name,
+            bin_help()
+        );
+    }
+    if !wafer && restricted_names::is_keyword(name) {
         anyhow::bail!(
             "the name `{}` cannot be used as a package name, it is a Rust keyword{}",
             name,
@@ -287,6 +295,7 @@ fn check_path(path: &Path, shell: &mut Shell) -> CargoResult<()> {
 }
 
 fn detect_source_paths_and_types(
+    ext: &str,
     package_path: &Path,
     package_name: &str,
     detected_files: &mut Vec<SourceFileInformation>,
@@ -307,27 +316,27 @@ fn detect_source_paths_and_types(
 
     let tests = vec![
         Test {
-            proposed_path: "src/main.rs".to_string(),
+            proposed_path: format!("src/main.{ext}"),
             handling: H::Bin,
         },
         Test {
-            proposed_path: "main.rs".to_string(),
+            proposed_path: format!("main.{ext}"),
             handling: H::Bin,
         },
         Test {
-            proposed_path: format!("src/{}.rs", name),
+            proposed_path: format!("src/{name}.{ext}"),
             handling: H::Detect,
         },
         Test {
-            proposed_path: format!("{}.rs", name),
+            proposed_path: format!("{name}.{ext}"),
             handling: H::Detect,
         },
         Test {
-            proposed_path: "src/lib.rs".to_string(),
+            proposed_path: format!("src/lib.{ext}"),
             handling: H::Lib,
         },
         Test {
-            proposed_path: "lib.rs".to_string(),
+            proposed_path: format!("lib.{ext}"),
             handling: H::Lib,
         },
     ];
@@ -397,19 +406,25 @@ cannot automatically generate Cargo.toml as the main target would be ambiguous",
     Ok(())
 }
 
-fn plan_new_source_file(bin: bool) -> SourceFileInformation {
-    if bin {
-        SourceFileInformation {
-            relative_path: "src/main.rs".to_string(),
-            bin: true,
-        }
-    } else {
-        SourceFileInformation {
-            relative_path: "src/lib.rs".to_string(),
-            bin: false,
-        }
+fn plan_new_source_file(bin: bool, ext: &str) -> SourceFileInformation {
+    SourceFileInformation {
+        relative_path: format!("src/{}.{ext}", if bin { "main" } else { "lib" }),
+        bin,
     }
 }
+
+/// The source extension for new packages: `.siox` under Wafer.
+fn source_ext(gctx: &GlobalContext) -> &'static str {
+    if gctx.is_wafer() { "siox" } else { "rs" }
+}
+
+/// Siox keywords (sioxc's lexer table): a package name becomes the library's
+/// `module` name, which cannot be one.
+const SIOX_KEYWORDS: &[&str] = &[
+    "module", "using", "use", "type", "super", "pub", "entity", "impl", "struct", "view", "enum",
+    "trait", "attr", "const", "let", "fn", "macro", "process", "in", "out", "inout", "if", "else",
+    "match", "for", "while", "static", "return", "extern", "self",
+];
 
 fn calculate_new_project_kind(
     requested_kind: NewProjectKind,
@@ -448,13 +463,19 @@ pub fn new(opts: &NewOptions, gctx: &GlobalContext) -> CargoResult<()> {
 
     let is_bin = opts.kind.is_bin();
 
-    check_name(name, opts.name.is_none(), is_bin, &mut gctx.shell())?;
+    check_name(
+        gctx.is_wafer(),
+        name,
+        opts.name.is_none(),
+        is_bin,
+        &mut gctx.shell(),
+    )?;
 
     let mkopts = MkOptions {
         version_control: opts.version_control,
         path,
         name,
-        source_files: vec![plan_new_source_file(opts.kind.is_bin())],
+        source_files: vec![plan_new_source_file(opts.kind.is_bin(), source_ext(gctx))],
         edition: opts.edition.as_deref(),
         registry: opts.registry.as_deref(),
     };
@@ -478,12 +499,15 @@ pub fn init(opts: &NewOptions, gctx: &GlobalContext) -> CargoResult<NewProjectKi
     let path = &opts.path;
     let name = get_name(path, opts)?;
     let mut src_paths_types = vec![];
-    detect_source_paths_and_types(path, name, &mut src_paths_types)?;
+    detect_source_paths_and_types(source_ext(gctx), path, name, &mut src_paths_types)?;
     let kind = calculate_new_project_kind(opts.kind, opts.auto_detect_kind, &src_paths_types);
     gctx.shell()
         .status("Creating", format!("{} package", opts.kind))?;
 
-    if path.join("Cargo.toml").exists() {
+    if path.join(gctx.manifest_filename()).exists() {
+        if gctx.is_wafer() {
+            anyhow::bail!("`wafer init` cannot be run on existing Wafer packages")
+        }
         anyhow::bail!("`cargo init` cannot be run on existing Cargo packages")
     }
     check_path(path, &mut gctx.shell())?;
@@ -491,7 +515,7 @@ pub fn init(opts: &NewOptions, gctx: &GlobalContext) -> CargoResult<NewProjectKi
     let has_bin = kind.is_bin();
 
     if src_paths_types.is_empty() {
-        src_paths_types.push(plan_new_source_file(has_bin));
+        src_paths_types.push(plan_new_source_file(has_bin, source_ext(gctx)));
     } else if src_paths_types.len() == 1 && !src_paths_types.iter().any(|x| x.bin == has_bin) {
         // we've found the only file and it's not the type user wants. Change the type and warn
         let file_type = if src_paths_types[0].bin {
@@ -515,7 +539,13 @@ pub fn init(opts: &NewOptions, gctx: &GlobalContext) -> CargoResult<NewProjectKi
         )
     }
 
-    check_name(name, opts.name.is_none(), has_bin, &mut gctx.shell())?;
+    check_name(
+        gctx.is_wafer(),
+        name,
+        opts.name.is_none(),
+        has_bin,
+        &mut gctx.shell(),
+    )?;
 
     let mut version_control = opts.version_control;
 
@@ -770,7 +800,10 @@ fn mk(gctx: &GlobalContext, opts: &MkOptions<'_>) -> CargoResult<()> {
         Some(edition) => edition.to_string(),
         None => Edition::LATEST_STABLE.to_string(),
     };
-    manifest["package"]["edition"] = toml_edit::value(edition);
+    // Siox has no editions.
+    if !gctx.is_wafer() {
+        manifest["package"]["edition"] = toml_edit::value(edition);
+    }
     if let Some(registry) = opts.registry {
         let mut array = toml_edit::Array::default();
         array.push(registry);
@@ -780,9 +813,10 @@ fn mk(gctx: &GlobalContext, opts: &MkOptions<'_>) -> CargoResult<()> {
     manifest["dependencies"] = toml_edit::Item::Table(dep_table);
 
     // Calculate what `[lib]` and `[[bin]]`s we need to append to `Cargo.toml`.
+    let ext = source_ext(gctx);
     for i in &opts.source_files {
         if i.bin {
-            if i.relative_path != "src/main.rs" {
+            if i.relative_path != format!("src/main.{ext}") {
                 let mut bin = toml_edit::Table::new();
                 bin["name"] = toml_edit::value(name);
                 bin["path"] = toml_edit::value(i.relative_path.clone());
@@ -794,14 +828,14 @@ fn mk(gctx: &GlobalContext, opts: &MkOptions<'_>) -> CargoResult<()> {
                     .expect("bin is an array of tables")
                     .push(bin);
             }
-        } else if i.relative_path != "src/lib.rs" {
+        } else if i.relative_path != format!("src/lib.{ext}") {
             let mut lib = toml_edit::Table::new();
             lib["path"] = toml_edit::value(i.relative_path.clone());
             manifest["lib"] = toml_edit::Item::Table(lib);
         }
     }
 
-    let manifest_path = paths::normalize_path(&path.join("Cargo.toml"));
+    let manifest_path = paths::normalize_path(&path.join(gctx.manifest_filename()));
     if let Ok(root_manifest_path) = find_root_manifest_for_wd(&manifest_path) {
         let root_manifest = paths::read(&root_manifest_path)?;
         // Sometimes the root manifest is not a valid manifest, so we only try to parse it if it is.
@@ -867,7 +901,25 @@ fn mk(gctx: &GlobalContext, opts: &MkOptions<'_>) -> CargoResult<()> {
             paths::create_dir_all(src_dir)?;
         }
 
-        let default_file_content: &[u8] = if i.bin {
+        let module = name.replace('-', "_");
+        let siox_content = if i.bin {
+            format!(
+                "module {module};\n\n\
+                 /// The design's top entity.\n\
+                 pub entity Top {{\n    led: Bit out,\n}}\n\n\
+                 impl Top {{\n    led = '1';\n}}\n"
+            )
+        } else {
+            format!(
+                "module {module};\n\n\
+                 pub fn add(left: integer, right: integer) -> integer {{\n    return left + right;\n}}\n\n\
+                 #[cfg(test)]\n#[test]\nentity AddTest {{}}\n\n\
+                 #[cfg(test)]\nimpl AddTest {{\n    process {{\n        assert!(add(2, 2) == 4, \"add\");\n    }}\n}}\n"
+            )
+        };
+        let default_file_content: &[u8] = if gctx.is_wafer() {
+            siox_content.as_bytes()
+        } else if i.bin {
             b"\
 fn main() {
     println!(\"Hello, world!\");
@@ -896,6 +948,9 @@ mod tests {
             paths::write(&path_of_source_file, default_file_content)?;
 
             // Format the newly created source file
+            if gctx.is_wafer() {
+                continue;
+            }
             if let Err(e) = cargo_util::ProcessBuilder::new("rustfmt")
                 .arg(&path_of_source_file)
                 .exec_with_output()
@@ -914,9 +969,14 @@ mod tests {
         );
     }
 
-    gctx.shell().note(
-        "see more `Cargo.toml` keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html",
-    )?;
+    if gctx.is_wafer() {
+        gctx.shell()
+            .note("`Wafer.toml` keys follow `Cargo.toml`'s manifest format")?;
+    } else {
+        gctx.shell().note(
+            "see more `Cargo.toml` keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html",
+        )?;
+    }
 
     Ok(())
 }

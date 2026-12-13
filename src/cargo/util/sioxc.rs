@@ -1,6 +1,6 @@
 //! Actual Sioxc toolchain queries; no Rust query output is fabricated.
 
-use crate::core::compiler::apply_env_config;
+use crate::core::compiler::{CompileMode, apply_env_config};
 use crate::util::{CargoResult, GlobalContext, hash_u64};
 use anyhow::{Context as _, bail};
 use cargo_util::{ProcessBuilder, Sha256};
@@ -101,13 +101,20 @@ impl Sioxc {
     pub fn output_filename(
         &self,
         input: &Path,
-        test: bool,
+        mode: CompileMode,
         gctx: &GlobalContext,
     ) -> CargoResult<String> {
         let mut command = Self::command(&self.path, gctx)?;
         command.arg(input).arg("--print=file-names");
-        if test {
-            command.arg("--test");
+        match mode {
+            CompileMode::Test => {
+                command.arg("--test");
+            }
+            // `wafer check` records a check artifact, as `cargo check` an `.rmeta`.
+            CompileMode::Check { .. } => {
+                command.arg("--emit=metadata");
+            }
+            _ => {}
         }
         let filename = output(&command).context("failed to query Sioxc artifact filename")?;
         let filename = single_line(&filename, "artifact filename")?;

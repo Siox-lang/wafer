@@ -115,7 +115,7 @@ fn actual_sioxc_outputs_use_the_shared_layout_and_separate_package_versions() {
         let queried = compiler
             .output_filename(
                 Path::new(&format!("{}.siox", unit.target.crate_name())),
-                unit.mode == CompileMode::Test,
+                unit.mode,
                 &context,
             )
             .unwrap();
@@ -280,7 +280,7 @@ fn unsupported_sioxc_output_modes_do_not_invent_rust_metadata_or_documentation()
     let root = bcx.roots[0].clone();
     let mut variants = Vec::new();
     for mode in [
-        CompileMode::Check { test: false },
+        CompileMode::Check { test: true },
         CompileMode::Doc,
         CompileMode::Doctest,
         CompileMode::Docscrape,

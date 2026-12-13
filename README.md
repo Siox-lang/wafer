@@ -6,20 +6,34 @@ from the existing standalone Wafer implementation and is not a finished release.
 The Rust build package/library remain named cargo to keep upstream integration
 and its locked dependency graph intact. The new executable is named wafer.
 
-Siox projects use Wafer.toml and library names directly as namespaces. Bootstrap
-commands are `wafer locate-project`, `wafer metadata --format-version 1`,
-`wafer generate-lockfile` and `wafer update` (path/Git lockfile updates only).
-Explicit planning is available with
-`wafer build --unit-graph -Zunstable-options`, retaining Cargo's unstable-channel
-gate; it does not compile source or produce build artifacts.
+Siox projects use Wafer.toml and library names directly as namespaces.
+
+## Commands (2026-12-13)
+
+Wafer is Cargo's command set for Siox, compiling with Sioxc:
+
+| Works as in Cargo | Siox specifics |
+| ----------------- | -------------- |
+| `new`, `init` | `.siox` templates; no edition; a Siox keyword is not a package name |
+| `check`, `build`, `test` | `check` writes Sioxc's `.smeta` record; `test -- -o wave.vcd` |
+| `--features`, `--release`, `-p`, workspaces | each dependency compiled under its own features (`--module-cfg`) |
+| renamed dependencies | `serial = { package = "my-uart" }`, mounted by Sioxc under the alias |
+| `--message-format human\|short\|json` | Sioxc's JSON diagnostics, rendered or wrapped as `compiler-message` |
+| `package`, `publish`, `search`, `info`, `owner`, `yank`, `login`, `logout`, `fetch` | your own sparse/Git registries; a version-only dependency uses `registry.default`; crates.io is never used |
+| `add`, `remove`, `clean`, `pkgid`, `vendor`, `tree`, `metadata`, `update`, `generate-lockfile`, `locate-project`, `verify-project`, `version` | — |
+
+Refused with a reason: `run`/`install` (a Siox binary target is a hardware
+design object; simulate it through `wafer test` — `run` is planned), `bench`,
+`doc` (no Siox documentation generator yet), `rustc`/`rustdoc` (use
+`SIOXCFLAGS`), `fix`. Build scripts and Rust crate types stay rejected.
+
 Source targets follow Cargo's layout with `.siox` instead of `.rs`: `src/lib.siox`,
 `src/main.siox`, and files or `<name>/main.siox` below `src/bin/`, `examples/`,
 `tests/` and `benches/`. Explicit target paths and `auto* = false` overrides
 are supported. `[lib] name = "vendor"` sets the single library namespace.
 Rust legacy paths and automatic `build.rs` discovery do not apply to Wafer;
-explicit build scripts are rejected until their adapter exists. Compilation
-and remaining mutation/registry commands still need adaptation. They are not implied
-by the inherited Cargo help/API or resolver code. See TODO.md and chat.md.
+explicit build scripts are rejected until their adapter exists. See TODO.md and
+chat.md for the adaptation history below.
 
 Bootstrap metadata uses Cargo's package/target/workspace shape but omits
 Rust-only edition, rust-version and crate-type fields. It does not claim

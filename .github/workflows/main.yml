@@ -30,11 +30,11 @@ jobs:
       - name: Cargo library and self-contained Wafer regressions
         run: |
           cargo test --locked -p cargo --lib
-          cargo test --locked -p cargo --test wafer_sources --test wafer --test wafer_lockfile --test wafer_metadata --test sioxc_toolchain
+          cargo test --locked -p cargo --test wafer_sources --test wafer --test wafer_lockfile --test wafer_metadata --test wafer_registry --test sioxc_toolchain
       - name: Real Rust reference build, tests and doctests
         run: WAFER_TEST_RUSTC="$(rustup which rustc)" cargo test --locked -p cargo --test wafer_metadata cargo_reference_still_builds_and_runs_through_the_shared_platform_resolver -- --ignored
       - name: Strict adapter Clippy
-        run: cargo clippy --locked -p cargo --lib --bins --test wafer_sources --test wafer --test wafer_lockfile --test wafer_metadata --test sioxc_toolchain -p xtask-build-man -p mdman -- -D warnings
+        run: cargo clippy --locked -p cargo --lib --bins --test wafer_sources --test wafer --test wafer_lockfile --test wafer_metadata --test wafer_registry --test sioxc_toolchain -p xtask-build-man -p mdman -- -D warnings
       - name: Retained manual generator regressions
         run: |
           cargo test --locked -p mdman

@@ -1,5 +1,5 @@
 use super::*;
-use crate::core::compiler::{CompilerRef, Layout, UnitInterner, UserIntent};
+use crate::core::compiler::{CompileMode, CompilerRef, Layout, UnitInterner, UserIntent};
 use crate::core::{Shell, Workspace};
 use crate::ops::{CompileFilter, CompileOptions, create_sioxc_bcx};
 
@@ -89,7 +89,17 @@ fn shared_compilation_prepares_real_sioxc_object_test_and_native_run_processes()
         let CompilerRef::Sioxc(compiler) = bcx.target_data.compiler() else {
             panic!("selected Rust for a Siox context")
         };
-        let filename = compiler.output_filename(&source, test, &context).unwrap();
+        let filename = compiler
+            .output_filename(
+                &source,
+                if test {
+                    CompileMode::Test
+                } else {
+                    CompileMode::Build
+                },
+                &context,
+            )
+            .unwrap();
         let native = layout.deps().join(filename);
         let depfile = native.with_extension("d");
         let mut command = compilation.compiler_process(unit, true, true).unwrap();

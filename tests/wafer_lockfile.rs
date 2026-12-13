@@ -240,7 +240,7 @@ fn wafer_git_offline_cache_survives_an_unavailable_source_and_explicit_regenerat
 }
 
 #[cargo_test]
-fn wafer_registry_dependencies_and_replacements_fail_before_any_connection() {
+fn wafer_version_dependencies_without_a_named_registry_fail_before_any_connection() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -278,8 +278,7 @@ fn wafer_registry_dependencies_and_replacements_fail_before_any_connection() {
                 String::from_utf8_lossy(&output.stdout)
             );
             assert!(
-                String::from_utf8_lossy(&output.stderr)
-                    .contains("registry/source adapter is not implemented"),
+                String::from_utf8_lossy(&output.stderr).contains("Wafer has no public registry"),
                 "{}",
                 String::from_utf8_lossy(&output.stderr)
             );

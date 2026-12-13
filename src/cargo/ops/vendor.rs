@@ -430,7 +430,7 @@ fn cp_sources(
         // when published. This causes issue when the manifest is using workspace inheritance.
         // To get around this issue we use the "original" manifest after `{}.workspace = true`
         // has been resolved for git dependencies.
-        let cksum = if dst.file_name() == Some(OsStr::new("Cargo.toml"))
+        let cksum = if dst.file_name() == Some(OsStr::new(gctx.manifest_filename()))
             && pkg.package_id().source_id().is_git()
         {
             let packaged_files = paths
@@ -438,7 +438,7 @@ fn cp_sources(
                 .map(|p| p.strip_prefix(src).unwrap().to_owned())
                 .collect::<Vec<_>>();
             let vendored_pkg = prepare_for_vendor(pkg, &packaged_files, gctx)?;
-            let contents = vendored_pkg.manifest().to_normalized_contents()?;
+            let contents = vendored_pkg.manifest().to_normalized_contents(gctx)?;
             copy_and_checksum(
                 &dst,
                 &mut dst_opts,

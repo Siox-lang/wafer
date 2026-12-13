@@ -16,7 +16,6 @@ use crate::core::manifest::Target;
 use crate::core::resolver::CliFeatures;
 use crate::core::resolver::HasDevUnits;
 use crate::core::{Package, PackageId, PackageSet, Resolve, SourceId};
-use crate::ops::lockfile::LOCKFILE_NAME;
 use crate::ops::registry::{RegistryOrIndex, infer_registry};
 use crate::sources::path::PathEntry;
 use crate::sources::{CRATES_IO_REGISTRY, PathSource};
@@ -101,7 +100,6 @@ pub struct PackageOpts<'gctx> {
     pub dry_run: bool,
 }
 
-const ORIGINAL_MANIFEST_FILE: &str = "Cargo.toml.orig";
 const VCS_INFO_FILE: &str = ".cargo_vcs_info.json";
 
 struct ArchiveFile {
@@ -248,7 +246,7 @@ fn do_package<'a>(
     if ws
         .lock_root()
         .as_path_unlocked()
-        .join(LOCKFILE_NAME)
+        .join(ws.gctx().lockfile_filename())
         .exists()
         && opts.include_lockfile
     {
@@ -494,6 +492,10 @@ fn build_ar_list(
 ) -> CargoResult<Vec<ArchiveFile>> {
     let mut result = HashMap::new();
     let root = pkg.root();
+    // `Wafer.toml`/`Wafer.lock` under Wafer, `Cargo.toml`/`Cargo.lock` under Cargo.
+    let manifest = ws.gctx().manifest_filename();
+    let original_manifest = &*format!("{manifest}.orig");
+    let lockfile = ws.gctx().lockfile_filename();
     for src_file in &src_files {
         let rel_path = src_file.strip_prefix(&root)?;
         check_filename(rel_path, &mut ws.gctx().shell())?;
@@ -501,8 +503,8 @@ fn build_ar_list(
             anyhow::format_err!("non-utf8 path in source directory: {}", rel_path.display())
         })?;
         match rel_str {
-            "Cargo.lock" => continue,
-            VCS_INFO_FILE | ORIGINAL_MANIFEST_FILE => anyhow::bail!(
+            name if name == lockfile => continue,
+            name if name == original_manifest || name == VCS_INFO_FILE => anyhow::bail!(
                 "invalid inclusion of reserved file name {} in package source",
                 rel_str
             ),
@@ -521,36 +523,36 @@ fn build_ar_list(
 
     // Ensure we normalize for case insensitive filesystems (like on Windows) by removing the
     // existing entry, regardless of case, and adding in with the correct case
-    if result.remove(&UncasedAscii::new("Cargo.toml")).is_some() {
+    if result.remove(&UncasedAscii::new(manifest)).is_some() {
         result
-            .entry(UncasedAscii::new(ORIGINAL_MANIFEST_FILE))
+            .entry(UncasedAscii::new(original_manifest))
             .or_insert_with(Vec::new)
             .push(ArchiveFile {
-                rel_path: PathBuf::from(ORIGINAL_MANIFEST_FILE),
-                rel_str: ORIGINAL_MANIFEST_FILE.to_string(),
+                rel_path: PathBuf::from(original_manifest),
+                rel_str: original_manifest.to_string(),
                 contents: FileContents::OnDisk(pkg.manifest_path().to_owned()),
             });
         result
-            .entry(UncasedAscii::new("Cargo.toml"))
+            .entry(UncasedAscii::new(manifest))
             .or_insert_with(Vec::new)
             .push(ArchiveFile {
-                rel_path: PathBuf::from("Cargo.toml"),
-                rel_str: "Cargo.toml".to_string(),
+                rel_path: PathBuf::from(manifest),
+                rel_str: manifest.to_string(),
                 contents: FileContents::Generated(GeneratedFile::Manifest(
                     pkg.manifest_path().to_owned(),
                 )),
             });
     } else {
         ws.gctx().shell().warn(&format!(
-            "no `Cargo.toml` file found when packaging `{}` (note the case of the file name).",
+            "no `{manifest}` file found when packaging `{}` (note the case of the file name).",
             pkg.name()
         ))?;
     }
 
     if include_lockfile {
-        let lockfile_path = ws.lock_root().as_path_unlocked().join(LOCKFILE_NAME);
+        let lockfile_path = ws.lock_root().as_path_unlocked().join(lockfile);
         let lockfile_path = lockfile_path.exists().then_some(lockfile_path);
-        let rel_str = "Cargo.lock";
+        let rel_str = lockfile;
         result
             .entry(UncasedAscii::new(rel_str))
             .or_insert_with(Vec::new)
@@ -824,9 +826,13 @@ fn check_metadata(pkg: &Package, gctx: &GlobalContext) -> CargoResult<()> {
         things.push_str(missing.last().unwrap());
 
         gctx.shell().warn(&format!(
-            "manifest has no {things}.\n\
-             See https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info.",
-            things = things
+            "manifest has no {things}.{more}",
+            things = things,
+            more = if gctx.is_wafer() {
+                ""
+            } else {
+                "\nSee https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info."
+            }
         ))?
     }
 
@@ -894,7 +900,7 @@ fn tar(
             FileContents::Generated(generated_kind) => {
                 let contents = match generated_kind {
                     GeneratedFile::Manifest(_) => {
-                        publish_pkg.manifest().to_normalized_contents()?
+                        publish_pkg.manifest().to_normalized_contents(ws.gctx())?
                     }
                     GeneratedFile::Lockfile(_) => build_lock(ws, opts, &publish_pkg, local_reg)?,
                     GeneratedFile::VcsInfo(ref s) => serde_json::to_string_pretty(s)?,

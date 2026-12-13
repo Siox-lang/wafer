@@ -267,6 +267,9 @@ impl SourceId {
     /// Returns the `SourceId` corresponding to the main repository, using the
     /// sparse HTTP index if allowed.
     pub fn crates_io_maybe_sparse_http(gctx: &GlobalContext) -> CargoResult<SourceId> {
+        if gctx.is_wafer() {
+            return Self::crates_io(gctx);
+        }
         if Self::crates_io_is_sparse(gctx)? {
             gctx.check_registry_index_not_set()?;
             let url = CRATES_IO_HTTP_INDEX.into_url().unwrap();
@@ -395,10 +398,11 @@ impl SourceId {
         gctx: &'a GlobalContext,
         yanked_whitelist: &HashSet<PackageId>,
     ) -> CargoResult<Box<dyn Source + 'a>> {
-        // Modified for Wafer: unadapted registries must never receive Siox traffic.
-        if gctx.is_wafer() && !self.is_path() && !self.is_git() {
+        // Modified for Wafer: crates.io must never receive Siox traffic.
+        if gctx.is_wafer() && self.is_crates_io() {
             anyhow::bail!(
-                "Wafer's registry/source adapter is not implemented; use explicit path or Git dependencies"
+                "Wafer has no public registry; name your registry with `registry.default` \
+                 in `.wafer/config.toml`, or give the dependency `registry = \"…\"`, `path` or `git`"
             );
         }
         trace!("loading SourceId; {}", self);

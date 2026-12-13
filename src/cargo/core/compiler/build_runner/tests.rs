@@ -149,7 +149,7 @@ fn shared_runner_prepares_objects_and_tests_without_a_second_execution_pipeline(
 #[ignore = "requires actual WAFER_TEST_SIOXC"]
 fn shared_runner_rejects_unsupported_sioxc_artifacts_and_lto_before_build_layouts() {
     for (mode, profile) in [
-        (CompileMode::Check { test: false }, ""),
+        (CompileMode::Check { test: true }, ""),
         (CompileMode::Doc, ""),
         // Isolate LTO from the other unsupported release optimization/debug settings.
         (

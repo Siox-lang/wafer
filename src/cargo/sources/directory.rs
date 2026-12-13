@@ -170,7 +170,7 @@ impl<'gctx> Source for DirectorySource<'gctx> {
             // flexible with the contents of vendor directories but has the
             // downside of accidentally misconfigured vendor directories
             // silently returning less crates.
-            if !path.join("Cargo.toml").exists() {
+            if !path.join(self.gctx.manifest_filename()).exists() {
                 continue;
             }
 

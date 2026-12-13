@@ -190,7 +190,7 @@ fn wafer_plugin_alias_help_and_listing_do_not_unlock_unsupported_builtins() {
     write(
         root,
         ".wafer/config.toml",
-        "[alias]\nquick=['probe', 'fixed value']\nhelp-probe='probe'\nblocked='publish'\n",
+        "[alias]\nquick=['probe', 'fixed value']\nhelp-probe='probe'\nblocked='bench'\n",
     );
     let run = |args: &[&str]| {
         command(WAFER, root, args)
@@ -218,13 +218,13 @@ fn wafer_plugin_alias_help_and_listing_do_not_unlock_unsupported_builtins() {
     assert!(
         !list
             .lines()
-            .any(|line| matches!(line.split_whitespace().next(), Some("publish" | "c")))
+            .any(|line| matches!(line.split_whitespace().next(), Some("bench" | "r")))
     );
     for args in [
-        vec!["publish"],
+        vec!["bench"],
         vec!["blocked"],
-        vec!["help", "publish"],
-        vec!["c"],
+        vec!["help", "bench"],
+        vec!["r"],
         vec!["anything.rs"],
     ] {
         let output = run(&args);
@@ -347,21 +347,23 @@ fn wafer_bootstrap_brands_and_rejects_unadapted_operations_before_side_effects()
     let dir = tempfile::tempdir().unwrap();
     assert!(success(cli(WAFER, dir.path(), &["--version"])).starts_with("wafer "));
     assert!(success(cli(CARGO, dir.path(), &["--version"])).starts_with("cargo "));
+    assert!(success(cli(WAFER, dir.path(), &["version"])).starts_with("wafer "));
     let help = success(cli(WAFER, dir.path(), &["--help"]));
     assert!(help.contains("Cargo-based Siox") && help.contains("metadata --no-deps"));
     assert!(!help.contains("Rust's package manager"));
     let list = success(cli(WAFER, dir.path(), &["--list"]));
     assert!(
-        list.contains("locate-project") && list.contains("update") && !list.contains("publish")
+        list.contains("locate-project")
+            && list.contains("publish")
+            && !list
+                .lines()
+                .any(|line| line.split_whitespace().next() == Some("bench"))
     );
     for args in [
-        vec!["check"],
-        vec!["fetch"],
         vec!["update", "--breaking"],
-        vec!["clean"],
-        vec!["new", "not-created"],
-        vec!["init"],
-        vec!["search", "siox"],
+        vec!["run"],
+        vec!["doc"],
+        vec!["install", "--path", "not-created"],
     ] {
         let output = cli(WAFER, dir.path(), &args);
         assert!(!output.status.success(), "{args:?}");
@@ -371,6 +373,10 @@ fn wafer_bootstrap_brands_and_rejects_unadapted_operations_before_side_effects()
             String::from_utf8_lossy(&output.stderr)
         );
     }
+    // Registry commands work, but only against a registry the user names.
+    let output = cli(WAFER, dir.path(), &["search", "siox"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Wafer has no public registry"));
     assert!(!dir.path().join("target").exists());
     assert!(!dir.path().join("not-created").exists());
     assert!(!dir.path().join("Wafer.lock").exists());
@@ -880,7 +886,7 @@ fn wafer_reuses_config_precedence_aliases_and_tool_specific_environment_keys() {
         root.join("Wafer.toml")
     );
     let output = command(WAFER, root, &["probe"])
-        .env("WAFER_ALIAS_PROBE", "publish")
+        .env("WAFER_ALIAS_PROBE", "bench")
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -906,7 +912,8 @@ fn cargo_fix_environment_cannot_bypass_the_wafer_compiler_guard() {
 #[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
 fn wafer_builds_and_tests_a_workspace_from_the_command_line() {
     // The everyday loop: a library with a feature-gated function, a board
-    // binary depending on it with the feature on, `wafer build` and
+    // binary depending on it under a renamed key with the feature on,
+    // `wafer check`, `wafer build` and
     // `wafer test` (the binary has no tests and reports none).
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -923,19 +930,19 @@ fn wafer_builds_and_tests_a_workspace_from_the_command_line() {
     write(
         root,
         "alu/src/lib.siox",
-        "module alu; #[cfg(feature = \"fast\")] pub fn add(a: integer, b: integer) -> integer { return a + b; }\n\
+        "module alu; use std::math::abs; #[cfg(feature = \"fast\")] pub fn add(a: integer, b: integer) -> integer { return a + b; }\n\
          #[cfg(test)] #[test] entity AddTest {}\n\
          #[cfg(test)] impl AddTest { process { assert!(1 + 1 == 2, \"sum\"); } }\n",
     );
     write(
         root,
         "board/Wafer.toml",
-        "[package]\nname='board'\nversion='0.1.0'\n[dependencies]\nalu={path='../alu',features=['fast']}\n",
+        "[package]\nname='board'\nversion='0.1.0'\n[dependencies]\narith={path='../alu',package='alu',features=['fast']}\n",
     );
     write(
         root,
         "board/src/main.siox",
-        "module board; use alu::add; entity Board { y: integer out } impl Board { y = add(1, 2); }\n",
+        "module board; use arith::add; entity Board { y: integer out } impl Board { y = add(1, 2); }\n",
     );
     #[allow(clippy::disallowed_methods)]
     let tool = |name: &str| std::env::var_os(name).unwrap_or_else(|| panic!("set {name}"));
@@ -950,6 +957,14 @@ fn wafer_builds_and_tests_a_workspace_from_the_command_line() {
             .output()
             .unwrap()
     };
+    success(run(&["check"]));
+    assert!(!root.join("target/debug/board.o").exists());
+    // Diagnostics as Cargo reports rustc's: wrapped for `--message-format json`.
+    let json = success(run(&["check", "--message-format", "json"]));
+    assert!(
+        json.contains("\"reason\":\"compiler-message\"") && json.contains("W-P005"),
+        "{json}"
+    );
     success(run(&["build"]));
     assert!(root.join("target/debug/board.o").is_file());
     let tests = success(run(&["test"]));
@@ -957,4 +972,54 @@ fn wafer_builds_and_tests_a_workspace_from_the_command_line() {
     assert!(tests.contains("running 0 tests"), "{tests}");
     success(run(&["build", "--release"]));
     assert!(root.join("target/release/board.o").is_file());
+}
+
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
+fn wafer_new_and_init_create_siox_packages_that_build_and_test() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    #[allow(clippy::disallowed_methods)]
+    let tool = |name: &str| std::env::var_os(name).unwrap_or_else(|| panic!("set {name}"));
+    let mut flags = std::ffi::OsString::from("--std ");
+    flags.push(tool("WAFER_TEST_STD"));
+    let run = |cwd: &Path, args: &[&str]| {
+        command(WAFER, cwd, args)
+            .env("SIOXC", tool("WAFER_TEST_SIOXC"))
+            .env("SIOXCFLAGS", &flags)
+            .env("PATH", tool("PATH"))
+            .output()
+            .unwrap()
+    };
+    success(run(root, &["new", "--vcs", "none", "blinky"]));
+    let manifest = std::fs::read_to_string(root.join("blinky/Wafer.toml")).unwrap();
+    assert!(!manifest.contains("edition"), "{manifest}");
+    assert!(!root.join("blinky/Cargo.toml").exists());
+    let main = std::fs::read_to_string(root.join("blinky/src/main.siox")).unwrap();
+    assert!(main.starts_with("module blinky;"), "{main}");
+    success(run(&root.join("blinky"), &["build"]));
+    assert!(root.join("blinky/target/debug/blinky.o").is_file());
+
+    success(run(root, &["new", "--vcs", "none", "--lib", "my-math"]));
+    let lib = std::fs::read_to_string(root.join("my-math/src/lib.siox")).unwrap();
+    assert!(lib.starts_with("module my_math;"), "{lib}");
+    let tests = success(run(&root.join("my-math"), &["test"]));
+    assert!(tests.contains("test my_math::AddTest ... ok"), "{tests}");
+
+    let keyword = run(root, &["new", "--vcs", "none", "entity"]);
+    assert!(!keyword.status.success());
+    assert!(String::from_utf8_lossy(&keyword.stderr).contains("Siox keyword"));
+
+    write(
+        root,
+        "existing/lib.siox",
+        "module existing; pub fn one() -> integer { return 1; }\n",
+    );
+    success(run(
+        &root.join("existing"),
+        &["init", "--vcs", "none", "--lib"],
+    ));
+    let manifest = std::fs::read_to_string(root.join("existing/Wafer.toml")).unwrap();
+    assert!(manifest.contains("path = \"lib.siox\""), "{manifest}");
+    success(run(&root.join("existing"), &["check"]));
 }

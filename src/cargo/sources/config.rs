@@ -115,7 +115,7 @@ impl<'gctx> SourceConfigMap<'gctx> {
                 replace_with: None,
             },
         )?;
-        if SourceId::crates_io_is_sparse(gctx)? {
+        if !gctx.is_wafer() && SourceId::crates_io_is_sparse(gctx)? {
             base.add(
                 CRATES_IO_REGISTRY,
                 SourceConfig {
@@ -149,10 +149,11 @@ impl<'gctx> SourceConfigMap<'gctx> {
         id: SourceId,
         yanked_whitelist: &HashSet<PackageId>,
     ) -> CargoResult<Box<dyn Source + 'gctx>> {
-        // Modified for Wafer: reject registry replacements before loading any source.
-        if self.gctx.is_wafer() && !id.is_path() && !id.is_git() {
+        // Modified for Wafer: crates.io must never receive Siox traffic.
+        if self.gctx.is_wafer() && id.is_crates_io() {
             bail!(
-                "Wafer's registry/source adapter is not implemented; use explicit path or Git dependencies"
+                "Wafer has no public registry; name your registry with `registry.default` \
+                 in `.wafer/config.toml`, or give the dependency `registry = \"…\"`, `path` or `git`"
             );
         }
         debug!("loading: {}", id);
