@@ -583,12 +583,24 @@ impl<'a, 'gctx: 'a> CompilationFiles<'a, 'gctx> {
                 bcx.gctx,
             )?,
             CompilerRef::Sioxc(compiler) => {
-                let filename =
-                    compiler.output_filename(Path::new("___.siox"), unit.mode, bcx.gctx)?;
-                (
-                    vec![FileType::from_compiler_filename(&filename, "___")?],
-                    vec![],
-                )
+                let file_type = |mode| {
+                    let filename =
+                        compiler.output_filename(Path::new("___.siox"), mode, bcx.gctx)?;
+                    FileType::from_compiler_filename(&filename, "___")
+                };
+                let mut file_types = Vec::new();
+                let library = unit.target.is_lib() && unit.mode == CompileMode::Build;
+                // What uses a library reads its compiled form; only who asks for
+                // the library itself gets an object.
+                if !library || self.roots.contains(unit) {
+                    file_types.push(file_type(unit.mode)?);
+                }
+                if library {
+                    let mut compiled = file_type(CompileMode::Check { test: false })?;
+                    compiled.flavor = FileFlavor::Rmeta;
+                    file_types.push(compiled);
+                }
+                (file_types, vec![])
             }
         };
         if file_types.is_empty() {
@@ -719,6 +731,11 @@ fn compute_metadata<T: UnitTargetData>(
     unit.target.kind().hash(&mut shared_hasher);
 
     hash_compiler_version(bcx, &mut shared_hasher, unit);
+
+    if matches!(compiler, CompilerRef::Sioxc(_)) && unit.target.is_lib() {
+        // Another library of this name in the build changes it.
+        crate::core::compiler::sioxc::crate_name(bcx, unit).hash(&mut shared_hasher);
+    }
 
     if let CompilerRef::Rust(data) = &compiler {
         if bcx.ws.is_member(&unit.pkg) {

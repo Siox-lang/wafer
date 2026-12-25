@@ -74,7 +74,9 @@
   arbitrary wrapper/plugin environment, loaded shared libraries and fallback headers
   before enabling builds. Audit inherited immutable-source assumptions as well.
 - Map remaining native profiles/options and structured diagnostics; no rustc spoofing.
-- Compile/reuse Siox dependencies with version-isolated identities and metadata.
+- [x] Compile each Siox dependency once and reuse it (`--extern`, `-L dependency=`),
+  with identities of their own for two versions; verify what a change rebuilds.
+- Build the tests of a library that use a package depending on that library.
 - Complete native harness option compatibility and CLI test discovery/execution;
   preserve the distinction between simulation tests and structural root selection.
 - Carry project-config/LSP boundary and output safety from the existing Wafer.
@@ -89,9 +91,6 @@ Verified adapter: 30 executable CLI/Git/metadata/planning/help/plugin tests, fou
 regressions for both tools, two actual Sioxc toolchain integrations,
 188 library tests (143 upstream, native selection/planning/dep-info/process/artifacts/runner/fingerprints/scheduling/work/environment/aggregate output/public workspace/test API/tool/config/library/environment inputs explicitly enabled), formatting
 and strict relevant-target Clippy, including a real Cargo reference native build.
-Native compilation is exercised through the shared API; CLI builds and compiled
-dependency libraries remain unsupported, not silently delegated to Rust. Compiler query
-changes remain local until its separate full corpus gate is green.
 
 Current adapter acceptance: 224 selected tests pass. Cleanup separately passed
 its215 selected adapter tests plus seven mdman tests;

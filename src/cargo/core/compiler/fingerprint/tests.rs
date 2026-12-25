@@ -80,6 +80,7 @@ fn native_outputs_and_sidecars_use_cargos_shared_persisted_fingerprints() {
         .unwrap();
     command
         .arg(&source)
+        .arg("--emit=object,metadata")
         .arg("--std")
         .arg(tool("WAFER_TEST_STD"))
         .arg("--out")

@@ -285,6 +285,9 @@ impl<'a, 'gctx, T: UnitTargetData> BuildRunner<'a, 'gctx, T> {
                     .tests
                     .push(self.unit_output(unit, &output.path));
             } else if matches!(self.bcx.target_data.compiler(), CompilerRef::Sioxc(_)) {
+                if output.flavor == FileFlavor::Rmeta {
+                    continue;
+                }
                 self.compilation
                     .objects
                     .push(self.unit_output(unit, &output.path));

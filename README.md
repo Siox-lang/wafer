@@ -15,12 +15,19 @@ Wafer is Cargo's command set for Siox, compiling with Sioxc:
 | Works as in Cargo | Siox specifics |
 | ----------------- | -------------- |
 | `new`, `init` | `.siox` templates; no edition; a Siox keyword is not a package name |
-| `check`, `build`, `test` | `check` writes Sioxc's `.smeta` record; `test -- -o wave.vcd` |
-| `--features`, `--release`, `-p`, workspaces | each dependency compiled under its own features (`--module-cfg`) |
-| renamed dependencies | `serial = { package = "my-uart" }`, mounted by Sioxc under the alias |
+| `check`, `build`, `test` | `check` writes Sioxc's `.smeta` library; `test -- -o wave.vcd` |
+| `--features`, `--release`, `-p`, workspaces | each dependency compiled once, under its own features |
+| renamed dependencies | `serial = { package = "my-uart" }`; two versions of a package can be in one build |
 | `--message-format human\|short\|json` | Sioxc's JSON diagnostics, rendered or wrapped as `compiler-message` |
 | `package`, `publish`, `search`, `info`, `owner`, `yank`, `login`, `logout`, `fetch` | your own sparse/Git registries; a version-only dependency uses `registry.default`; crates.io is never used |
 | `add`, `remove`, `clean`, `pkgid`, `vendor`, `tree`, `metadata`, `update`, `generate-lockfile`, `locate-project`, `verify-project`, `version` | — |
+
+A dependency is compiled once, to a `.smeta` library, and what uses it reads that
+(`--extern`, `-L dependency=`) and not its source. A change rebuilds the library and what
+depends on it. As in Cargo, a package can only use what its own manifest names, not the
+dependencies of its dependencies. An object is made for a library only when the library
+itself is built. Not supported: a library whose tests use a package that depends on that
+library.
 
 Refused with a reason: `run`/`install` (a Siox binary target is a hardware
 design object; simulate it through `wafer test` — `run` is planned), `bench`,
@@ -197,8 +204,7 @@ and `--ignored` are rejected before compiler lookup rather than silently selecti
 zero tests. Rust harness arguments, including quiet/`--nocapture`, pass through
 unchanged. This is API-level support, not an enabled `wafer test` command.
 An ordinary native object still needs a structural root; it is not a reusable
-multi-entity library archive. Dependent library metadata/imports/linking remain
-unfinished and are not bypassed by skipping Cargo's dependency edges.
+multi-entity library archive; dependents use the compiled library beside it.
 
 The shared `Compilation` setup can prepare either compiler's process and native
 target commands. Sioxc processes receive `WAFER_*` package/unit variables and
@@ -220,15 +226,14 @@ The artifact adapter also uses Cargo's `CompilationFiles` hashes,
 output-name cache and planned uplift/export paths, probing Sioxc's actual native object/test
 filenames instead of inventing Rust library formats. Its package/version/mode/
 feature/flag namespaces include compiler executable identity but are not a
-complete toolchain or compiled-library ABI key. External-tool/input tracking,
-reusable library metadata and wider profile/diagnostic support remain required.
+complete toolchain key. External-tool/input tracking and wider profile/diagnostic
+support remain required.
 Native objects use Cargo's actual uplift/export work on dirty and fresh jobs,
 including restoring deleted destinations without recompiling. Queue acceptance runs independently emitted native
 objects and test binaries with one/two-job limits, fresh skips, dependency rebuilds,
 failed-prerequisite blocking and keep-going. It also verifies Sioxc timing reports
 and preserves Cargo's Rust timing report. Native acceptance verifies actual outputs
-and unit namespace separation; it does not link/import the independently emitted
-objects as reusable compiled libraries or claim complete toolchain freshness.
+and unit namespace separation; it does not claim complete toolchain freshness.
 
 Uplifted native artifacts also receive aggregate `.d` files through Cargo's
 existing transitive input collector. These are for external build systems, not
