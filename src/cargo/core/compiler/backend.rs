@@ -100,6 +100,16 @@ impl<'gctx> CompilerBackend<'gctx> for RustcTargetData<'gctx> {
 }
 
 impl<'gctx> CompilerBackend<'gctx> for SioxcTargetData {
+    fn prepare_runner(runner: &mut BuildRunner<'_, 'gctx, Self>) -> CargoResult<()> {
+        // A plan writes nothing, and a build does not depend on this.
+        if !runner.bcx.build_config.build_plan {
+            if let Err(error) = editor_packages::write(runner) {
+                let text = format!("the editor's list of libraries is not written: {error:#}");
+                runner.bcx.gctx.shell().warn(text)?;
+            }
+        }
+        Ok(())
+    }
     fn work(
         runner: &mut BuildRunner<'_, 'gctx, Self>,
         unit: &Unit,

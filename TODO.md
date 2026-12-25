@@ -79,6 +79,7 @@
 - Build the tests of a library that use a package depending on that library.
 - Complete native harness option compatibility and CLI test discovery/execution;
   preserve the distinction between simulation tests and structural root selection.
+- [x] Tell the language server what each package uses (`target/siox-packages.json`).
 - Carry project-config/LSP boundary and output safety from the existing Wafer.
 - Verify inherited resolution/features/Git/lock/update/profile/scheduling behavior.
 - Define Siox registry boundaries; servers and publishing remain later work.

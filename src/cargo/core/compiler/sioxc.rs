@@ -157,6 +157,44 @@ fn compiled_library(
     Ok(library.path.clone())
 }
 
+/// The compiled libraries of a unit.
+#[derive(Default)]
+pub(super) struct Libraries {
+    /// By the name the unit has for each: its library name, or the key of a renamed
+    /// dependency (`serial = { package = "my-uart" }`).
+    pub(super) direct: BTreeSet<(String, PathBuf)>,
+    /// Where those that the libraries use themselves are, as for rustc.
+    pub(super) directories: BTreeSet<PathBuf>,
+}
+
+/// Each library that `unit` depends on was compiled, once, by its own unit.
+pub(super) fn libraries(
+    runner: &BuildRunner<'_, '_, SioxcTargetData>,
+    unit: &Unit,
+) -> CargoResult<Libraries> {
+    let mut found = Libraries::default();
+    let mut seen = HashSet::new();
+    let mut pending: Vec<(&super::UnitDep, bool)> = (runner.unit_deps(unit).iter())
+        .map(|dependency| (dependency, true))
+        .collect();
+    while let Some((edge, direct)) = pending.pop() {
+        let dependency = &edge.unit;
+        if !dependency.target.is_lib() || (!direct && !seen.insert(dependency)) {
+            continue;
+        }
+        let library = compiled_library(runner, dependency)?;
+        if direct {
+            let name = edge.extern_crate_name.to_string();
+            found.direct.insert((name, library));
+        } else {
+            let directory = library.parent().expect("a file in a directory");
+            found.directories.insert(directory.to_path_buf());
+        }
+        pending.extend((runner.unit_deps(dependency).iter()).map(|edge| (edge, false)));
+    }
+    Ok(found)
+}
+
 /// Prepare real native compilation; the common pipeline owns fingerprints and uplift.
 pub(crate) fn prepare(
     runner: &mut BuildRunner<'_, '_, SioxcTargetData>,
@@ -200,34 +238,7 @@ pub(crate) fn prepare(
         runner.is_primary_package(unit),
         runner.bcx.ws.is_member(&unit.pkg),
     )?;
-    // Each library this unit depends on was compiled, once, by its own unit. It goes by
-    // the name its dependent gives it: its library name, or the key of a renamed
-    // dependency (`serial = { package = "my-uart" }`).
-    let mut externs = BTreeSet::new();
-    // As for rustc, those of the libraries themselves are found in a directory.
-    let mut directories = BTreeSet::new();
-    let mut seen = HashSet::new();
-    let mut pending: Vec<(&super::UnitDep, bool)> = (runner.unit_deps(unit).iter())
-        .map(|dependency| (dependency, true))
-        .collect();
-    while let Some((edge, direct)) = pending.pop() {
-        let dependency = &edge.unit;
-        if !dependency.target.is_lib() || (!direct && !seen.insert(dependency)) {
-            continue;
-        }
-        let library = compiled_library(runner, dependency)?;
-        if direct {
-            let mut name = OsString::from(edge.extern_crate_name.as_str());
-            name.push("=");
-            name.push(library);
-            externs.insert(name);
-        } else {
-            let mut directory = OsString::from("dependency=");
-            directory.push(library.parent().expect("a file in a directory"));
-            directories.insert(directory);
-        }
-        pending.extend((runner.unit_deps(dependency).iter()).map(|edge| (edge, false)));
-    }
+    let used = libraries(runner, unit)?;
     let check = matches!(unit.mode, CompileMode::Check { .. });
     command
         .arg(source)
@@ -243,10 +254,14 @@ pub(crate) fn prepare(
         // Wafer renders or forwards each diagnostic itself, as Cargo does
         // rustc's (`on_stderr_line`).
         .arg("--error-format=json");
-    for library in externs {
+    for (name, path) in used.direct {
+        let mut library = OsString::from(name + "=");
+        library.push(path);
         command.arg("--extern").arg(library);
     }
-    for directory in directories {
+    for path in used.directories {
+        let mut directory = OsString::from("dependency=");
+        directory.push(path);
         command.arg("-L").arg(directory);
     }
     if library || (check && unit.target.is_lib()) {
