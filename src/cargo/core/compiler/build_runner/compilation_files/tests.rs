@@ -107,15 +107,38 @@ fn actual_sioxc_outputs_use_the_shared_layout_and_separate_package_versions() {
     for unit in bcx.unit_graph.keys() {
         let outputs = files.outputs(unit, &bcx).unwrap();
         assert!(Arc::ptr_eq(&outputs, &files.outputs(unit, &bcx).unwrap()));
-        assert_eq!(outputs.len(), 1);
+        let test = unit.mode == CompileMode::Test;
+        let root_unit = bcx.roots.contains(unit);
+        // A library is compiled for those who use it, and one that is asked for has an
+        // object as well.
+        assert_eq!(outputs.len(), if !test && root_unit { 2 } else { 1 });
+        if !test {
+            let library = outputs.last().unwrap();
+            assert_eq!(library.flavor, FileFlavor::Rmeta);
+            assert_eq!(
+                library.path.extension(),
+                Some(std::ffi::OsStr::new("smeta"))
+            );
+            assert!(library.hardlink.is_none() && library.export_path.is_none());
+            assert_eq!(
+                library.path.with_extension(""),
+                outputs[0].path.with_extension("")
+            );
+        }
         let output = &outputs[0];
+        let library_only = !test && !root_unit;
+        let mode = if library_only {
+            CompileMode::Check { test: false }
+        } else {
+            unit.mode
+        };
         let CompilerRef::Sioxc(compiler) = bcx.target_data.compiler() else {
             panic!("selected Rust for Siox artifacts")
         };
         let queried = compiler
             .output_filename(
                 Path::new(&format!("{}.siox", unit.target.crate_name())),
-                unit.mode,
+                mode,
                 &context,
             )
             .unwrap();
@@ -134,7 +157,7 @@ fn actual_sioxc_outputs_use_the_shared_layout_and_separate_package_versions() {
                 .unwrap()
                 .contains(&files.metadata(unit).unit_id().to_string())
         );
-        assert_eq!(output.flavor, FileFlavor::Normal);
+        assert_eq!(output.flavor == FileFlavor::Rmeta, library_only);
         if unit.mode == CompileMode::Test {
             assert!(output.hardlink.is_none());
             assert!(output.export_path.is_none());
@@ -179,9 +202,17 @@ fn actual_sioxc_outputs_use_the_shared_layout_and_separate_package_versions() {
             .arg(&output.path);
         if unit.mode == CompileMode::Test {
             command.arg("--test");
+        } else {
+            command.arg(if library_only {
+                "--emit=metadata"
+            } else {
+                "--emit=object,metadata"
+            });
         }
         command.exec().unwrap();
-        assert!(std::fs::metadata(&output.path).unwrap().len() > 0);
+        for output in outputs.iter() {
+            assert!(std::fs::metadata(&output.path).unwrap().len() > 0);
+        }
         if unit.mode == CompileMode::Test {
             compilation
                 .target_process(&output.path, unit.kind, &unit.pkg, None)

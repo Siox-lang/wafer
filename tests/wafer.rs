@@ -974,6 +974,223 @@ fn wafer_builds_and_tests_a_workspace_from_the_command_line() {
     assert!(root.join("target/release/board.o").is_file());
 }
 
+/// A workspace for the tests of compiled dependencies, and what Wafer compiles in it.
+struct Compiled(tempfile::TempDir);
+
+impl Compiled {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in files {
+            write(dir.path(), path, text);
+        }
+        Self(dir)
+    }
+
+    /// Change a file, and let its time differ from what was built before.
+    fn change(&self, path: &str, text: &str) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        write(self.0.path(), path, text);
+    }
+
+    fn output(&self, args: &[&str]) -> Output {
+        #[allow(clippy::disallowed_methods)]
+        let tool = |name: &str| std::env::var_os(name).unwrap_or_else(|| panic!("set {name}"));
+        let mut flags = std::ffi::OsString::from("--std ");
+        flags.push(tool("WAFER_TEST_STD"));
+        command(WAFER, self.0.path(), args)
+            .env("SIOXC", tool("WAFER_TEST_SIOXC"))
+            .env("SIOXCFLAGS", &flags)
+            .env("PATH", tool("PATH"))
+            .output()
+            .unwrap()
+    }
+
+    /// Run Wafer: what it printed, and the packages it compiled, sorted.
+    #[track_caller]
+    fn compiles(&self, args: &[&str]) -> (String, Vec<String>) {
+        let output = self.output(args);
+        let messages = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{args:?}: {messages}");
+        let mut compiled: Vec<String> = messages
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim_start();
+                let package =
+                    (line.strip_prefix("Compiling ")).or_else(|| line.strip_prefix("Checking "))?;
+                Some(package.split(' ').next()?.to_owned())
+            })
+            .collect();
+        compiled.sort();
+        let printed = String::from_utf8_lossy(&output.stdout).into_owned();
+        (printed, compiled)
+    }
+}
+
+fn package(name: &str, version: &str, dependencies: &str) -> String {
+    format!("[package]\nname='{name}'\nversion='{version}'\n[dependencies]\n{dependencies}\n")
+}
+
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
+fn a_changed_library_rebuilds_what_depends_on_it_and_nothing_else() {
+    let low = |step: &str| {
+        format!("module low; pub fn low(a: integer) -> integer {{ return a + {step}; }}\n")
+    };
+    let app = "module app; use mid::mid;\n\
+         #[cfg(test)] #[test] entity T {}\n\
+         #[cfg(test)] impl T { process { print!(\"mid={}\\n\", mid(1)); } }\n";
+    let project = Compiled::new(&[
+        (
+            "Wafer.toml",
+            "[workspace]\nmembers=['low','mid','other','app']\nresolver='3'\n",
+        ),
+        ("low/Wafer.toml", &package("low", "0.1.0", "")),
+        ("low/src/lib.siox", &low("1")),
+        (
+            "mid/Wafer.toml",
+            &package("mid", "0.1.0", "low={path='../low'}"),
+        ),
+        (
+            "mid/src/lib.siox",
+            "module mid; use mid::inner::twice; pub fn mid(a: integer) -> integer { return twice(a); }\n",
+        ),
+        (
+            "mid/src/inner.siox",
+            "module mid::inner; use low::low; pub fn twice(a: integer) -> integer { return 2 * low(a); }\n",
+        ),
+        ("other/Wafer.toml", &package("other", "0.1.0", "")),
+        (
+            "other/src/lib.siox",
+            "module other; pub fn other() -> integer { return 1; }\n",
+        ),
+        (
+            "app/Wafer.toml",
+            &package(
+                "app",
+                "0.1.0",
+                "mid={path='../mid'}\nother={path='../other'}",
+            ),
+        ),
+        ("app/src/lib.siox", app),
+    ]);
+    let test = ["test", "-p", "app"];
+    let (printed, compiled) = project.compiles(&test);
+    assert!(printed.contains("test app::T ... ok"), "{printed}");
+    assert_eq!(compiled, ["app", "low", "mid", "other"]);
+    assert_eq!(project.compiles(&test).1, [""; 0]);
+
+    // Of `low` only what depends on it, through `mid`.
+    project.change("low/src/lib.siox", &low("2"));
+    assert_eq!(project.compiles(&test).1, ["app", "low", "mid"]);
+    project.change(
+        "other/src/lib.siox",
+        "module other; pub fn other() -> integer { return 2; }\n",
+    );
+    assert_eq!(project.compiles(&test).1, ["app", "other"]);
+    project.change("app/src/lib.siox", &format!("{app}// Changed.\n"));
+    assert_eq!(project.compiles(&test).1, ["app"]);
+
+    // An object is made for a library that is asked for, from its text now.
+    let object = |name: &str| project.0.path().join(format!("target/debug/{name}.o"));
+    assert!(!object("low").exists());
+    project.compiles(&["build", "-p", "low"]);
+    let first = std::fs::read(object("low")).unwrap();
+    project.change(
+        "low/src/lib.siox",
+        &format!(
+            "{}pub entity Low {{ y: integer out }} impl Low {{ y = low(3); }}\n",
+            low("3")
+        ),
+    );
+    project.compiles(&test);
+    project.compiles(&["build", "-p", "low"]);
+    assert_ne!(first, std::fs::read(object("low")).unwrap());
+    assert_eq!(project.compiles(&["build", "-p", "low"]).1, [""; 0]);
+
+    // A library of a library is not the program's to use, as in Cargo.
+    project.change("app/src/lib.siox", &app.replace("mid::mid;", "low::low;"));
+    let refused = project.output(&["check", "-p", "app"]);
+    let messages = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && messages.contains("low"),
+        "{messages}"
+    );
+}
+
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
+fn two_versions_of_a_library_are_in_one_program() {
+    let alu = |add: &str| {
+        format!("module alu; pub fn add(a: integer) -> integer {{ return a + {add}; }}\n")
+    };
+    let files = |renamed: &str, name: &str| {
+        [
+            ("Wafer.toml".to_owned(), {
+                let mid = "mid={path='mid'}\n";
+                package("app", "0.1.0", &format!("{mid}{renamed}"))
+            }),
+            (
+                "src/lib.siox".to_owned(),
+                format!(
+                    "module app; use mid::mid; use {name}::add;\n\
+                     #[cfg(test)] #[test] entity T {{}}\n\
+                     #[cfg(test)] impl T {{ process {{ assert!(mid(1) == 11); assert!(add(1) == 21); }} }}\n"
+                ),
+            ),
+            (
+                "mid/Wafer.toml".to_owned(),
+                package("mid", "0.1.0", "alu={path='../alu-1'}"),
+            ),
+            (
+                "mid/src/lib.siox".to_owned(),
+                "module mid; use alu::add; pub fn mid(a: integer) -> integer { return add(a); }\n"
+                    .to_owned(),
+            ),
+            ("alu-1/Wafer.toml".to_owned(), package("alu", "1.0.0", "")),
+            ("alu-1/src/lib.siox".to_owned(), alu("10")),
+            ("alu-2/Wafer.toml".to_owned(), package("alu", "2.0.0", "")),
+            ("alu-2/src/lib.siox".to_owned(), alu("20")),
+        ]
+    };
+    for (renamed, name) in [
+        ("alu={path='alu-2'}", "alu"),
+        ("sum={path='alu-2',package='alu'}", "sum"),
+    ] {
+        let files = files(renamed, name);
+        let files: Vec<_> = (files.iter())
+            .map(|(path, text)| (path.as_str(), text.as_str()))
+            .collect();
+        let project = Compiled::new(&files);
+        project.compiles(&["check"]);
+        let (printed, _) = project.compiles(&["test"]);
+        assert!(printed.contains("test app::T ... ok"), "{printed}");
+    }
+}
+
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
+fn a_program_may_have_the_name_of_its_library() {
+    let project = Compiled::new(&[
+        ("Wafer.toml", &package("board", "0.1.0", "")),
+        (
+            "src/lib.siox",
+            "module board; pub fn one() -> integer { return 1; }\n",
+        ),
+        (
+            "src/main.siox",
+            "module board; entity Board { y: integer out } impl Board { y = 1; }\n",
+        ),
+    ]);
+    project.compiles(&["check"]);
+    project.compiles(&["build"]);
+    // Under a name of its own it can use the library.
+    project.change(
+        "src/main.siox",
+        "module top; use board::one; entity Board { y: integer out } impl Board { y = one(); }\n",
+    );
+    assert_eq!(project.compiles(&["build"]).1, ["board"]);
+}
+
 #[test]
 #[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
 fn wafer_new_and_init_create_siox_packages_that_build_and_test() {

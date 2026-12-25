@@ -1300,3 +1300,21 @@ sioxc_toolchain) with --include-ignored; strict adapter clippy; mdman and
 validate-man — all green. Pushed feat/siox-adapter. Pre-commit state is kept
 locally as branch snapshot/siox-adapter-wip-20261210. Next compiler pieces
 (--module, --test-source, --emit test-plan) are still unlanded in sioxc.
+
+## 2026-12-25 — Bob: dependencies are compiled libraries (`feat/compiled-libraries`)
+
+- `core/compiler/sioxc.rs`: `prepare` passes `--extern NAME=PATH` for what the unit
+  depends on and `-L dependency=DIR` for the rest, no longer the source of every
+  transitive dependency. Library units get `--crate-name` and `-C metadata=`.
+- `crate_name` adds the version when the build has another package with that library
+  name; it is part of the unit's hash.
+- `calc_outputs_compiler`: a library unit writes a `.smeta` file (`FileFlavor::Rmeta`),
+  and an object only as a root. `prepare` removes an object it does not make, since a
+  later build of the library would take it for a current one.
+- Needs sioxc with `--emit object,metadata` and `--crate-name` as the root module's name
+  (its branch `feat/library-names`).
+- Tests in `tests/wafer.rs`: what a change rebuilds, two versions, a program with its
+  library's name. With an OpenSSL newer than the pinned crate knows, build with
+  `--features vendored-openssl`.
+- Checked: 190 library tests and 45 integration tests with `--include-ignored`, strict
+  Clippy of the library, the binaries and two test files, and formatting.

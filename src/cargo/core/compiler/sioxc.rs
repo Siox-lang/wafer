@@ -1,15 +1,22 @@
 //! Native Sioxc work, using Cargo's existing executor, input cache and artifact handling.
 
 use super::{
-    BuildContext, BuildRunner, CompileMode, Executor, JobState, MessageFormat, OutputOptions,
-    SioxcTargetData, Unit, UnitTargetData, Work, fingerprint, on_stderr_line, on_stdout_line,
+    BuildContext, BuildRunner, CompileMode, CompilerRef, Executor, JobState, MessageFormat,
+    OutputOptions, SioxcTargetData, Unit, UnitTargetData, Work, fingerprint, on_stderr_line,
+    on_stdout_line,
 };
 use crate::core::{PackageId, Target};
-use crate::util::CargoResult;
+use crate::util::{CargoResult, hash_u64};
 use anyhow::Context as _;
 use cargo_util::paths;
 use cargo_util_schemas::manifest::TomlDebugInfo;
-use std::{collections::HashSet, ffi::OsString, fs, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    ffi::OsString,
+    fs,
+    path::PathBuf,
+    sync::Arc,
+};
 
 /// Only forward known compiler options; Wafer owns all source/output/mode arguments.
 pub(super) fn validate_flags(flags: &[String], mode: CompileMode) -> CargoResult<()> {
@@ -114,6 +121,42 @@ fn debug_build(unit: &Unit) -> Option<bool> {
     }
 }
 
+/// What Sioxc calls a library: its library name. A build may have two of one name, such as
+/// two versions of a package, and then the version tells their modules apart.
+pub(super) fn crate_name<T: UnitTargetData>(bcx: &BuildContext<'_, '_, T>, unit: &Unit) -> String {
+    let name = unit.target.crate_name();
+    let own = unit.pkg.package_id();
+    let mut others = (bcx.unit_graph.keys())
+        .filter(|other| other.target.is_lib() && other.target.crate_name() == name)
+        .map(|other| other.pkg.package_id())
+        .filter(|other| *other != own)
+        .peekable();
+    if others.peek().is_none() {
+        return name;
+    }
+    let version = own.version().to_string();
+    let source = if others.any(|other| other.version() == own.version()) {
+        // The same version, from two places.
+        let place = hash_u64(own.stable_hash(bcx.ws.root()));
+        format!("_{place:016x}")
+    } else {
+        String::new()
+    };
+    let version = version.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    format!("{name}_{version}{source}")
+}
+
+/// The file that the unit of a library writes for those who use it.
+fn compiled_library(
+    runner: &BuildRunner<'_, '_, SioxcTargetData>,
+    unit: &Unit,
+) -> CargoResult<PathBuf> {
+    let outputs = runner.outputs(unit)?;
+    // Alone from a check, or after the object of a build.
+    let library = outputs.last().context("a library without an artifact")?;
+    Ok(library.path.clone())
+}
+
 /// Prepare real native compilation; the common pipeline owns fingerprints and uplift.
 pub(crate) fn prepare(
     runner: &mut BuildRunner<'_, '_, SioxcTargetData>,
@@ -126,59 +169,72 @@ pub(crate) fn prepare(
         .src_path()
         .path()
         .ok_or_else(|| anyhow::anyhow!("Sioxc requires a source file"))?;
+    let library = unit.target.is_lib() && unit.mode == CompileMode::Build;
     let outputs = runner.outputs(unit)?;
+    let output = outputs
+        .first()
+        .context("Sioxc native work requires a compiler-owned artifact")?
+        .path
+        .clone();
+    // A library that is built for itself too: Sioxc puts its compiled form
+    // beside the object.
+    let artifacts: Vec<_> = outputs.iter().map(|output| output.path.clone()).collect();
     anyhow::ensure!(
-        outputs.len() == 1,
-        "Sioxc native work requires one compiler-owned artifact"
+        artifacts
+            .iter()
+            .all(|path| path.with_extension("") == output.with_extension("")),
+        "Sioxc artifacts of one unit differ in more than their extension"
     );
-    let output = outputs[0].path.clone();
+    let mut replaced = artifacts.clone();
+    if library && artifacts.len() == 1 {
+        // An object of an earlier build is out of date with what is compiled now.
+        let CompilerRef::Sioxc(compiler) = runner.bcx.target_data.compiler() else {
+            anyhow::bail!("Sioxc native work requires Sioxc");
+        };
+        let object = compiler.output_filename(&output, unit.mode, runner.bcx.gctx)?;
+        replaced.push(output.with_file_name(object));
+    }
     let raw = output.with_extension("d");
     let mut command = runner.compilation.compiler_process(
         unit,
         runner.is_primary_package(unit),
         runner.bcx.ws.is_member(&unit.pkg),
     )?;
-    // Every transitive library dependency is supplied as source under the name
-    // its dependent gives it: its library name, or the key of a renamed
-    // dependency (`serial = { package = "my-uart" }`), which Sioxc mounts the
-    // library under. Unlike rustc's `-L`, dependencies of dependencies must be
-    // named too. Each dependency is compiled under its own features
-    // (`--module-cfg`), as rustc compiles each crate under its own `--cfg`.
-    let mut modules = Vec::new();
-    let mut module_cfgs = Vec::new();
+    // Each library this unit depends on was compiled, once, by its own unit. It goes by
+    // the name its dependent gives it: its library name, or the key of a renamed
+    // dependency (`serial = { package = "my-uart" }`).
+    let mut externs = BTreeSet::new();
+    // As for rustc, those of the libraries themselves are found in a directory.
+    let mut directories = BTreeSet::new();
     let mut seen = HashSet::new();
-    let mut pending: Vec<&super::UnitDep> = runner.unit_deps(unit).iter().collect();
-    while let Some(edge) = pending.pop() {
+    let mut pending: Vec<(&super::UnitDep, bool)> = (runner.unit_deps(unit).iter())
+        .map(|dependency| (dependency, true))
+        .collect();
+    while let Some((edge, direct)) = pending.pop() {
         let dependency = &edge.unit;
-        if !dependency.target.is_lib() {
+        if !dependency.target.is_lib() || (!direct && !seen.insert(dependency)) {
             continue;
         }
-        let name = edge.extern_crate_name.as_str();
-        if !seen.insert((name, dependency.clone())) {
-            continue;
+        let library = compiled_library(runner, dependency)?;
+        if direct {
+            let mut name = OsString::from(edge.extern_crate_name.as_str());
+            name.push("=");
+            name.push(library);
+            externs.insert(name);
+        } else {
+            let mut directory = OsString::from("dependency=");
+            directory.push(library.parent().expect("a file in a directory"));
+            directories.insert(directory);
         }
-        if let Some(path) = dependency.target.src_path().path() {
-            let mut module = OsString::from(name);
-            module.push("=");
-            module.push(path);
-            modules.push(module);
-            for feature in &dependency.features {
-                module_cfgs.push(OsString::from(format!("{name}=feature=\"{feature}\"")));
-            }
-        }
-        pending.extend(runner.unit_deps(dependency).iter());
+        pending.extend((runner.unit_deps(dependency).iter()).map(|edge| (edge, false)));
     }
-    modules.sort();
-    modules.dedup();
-    module_cfgs.sort();
-    module_cfgs.dedup();
     let check = matches!(unit.mode, CompileMode::Check { .. });
     command
         .arg(source)
-        .arg(if check {
-            "--emit=metadata"
-        } else {
-            "--emit=object"
+        .arg(match (check || library, outputs.len()) {
+            (true, 1) => "--emit=metadata",
+            (true, _) => "--emit=object,metadata",
+            (false, _) => "--emit=object",
         })
         .arg("--out")
         .arg(&output)
@@ -187,13 +243,21 @@ pub(crate) fn prepare(
         // Wafer renders or forwards each diagnostic itself, as Cargo does
         // rustc's (`on_stderr_line`).
         .arg("--error-format=json");
-    for module in modules {
-        command.arg("--module").arg(module);
+    for library in externs {
+        command.arg("--extern").arg(library);
     }
-    for option in module_cfgs {
-        command.arg("--module-cfg").arg(option);
+    for directory in directories {
+        command.arg("-L").arg(directory);
     }
-    if unit.target.is_lib() && unit.mode == CompileMode::Build {
+    if library || (check && unit.target.is_lib()) {
+        let metadata = runner.files().metadata(unit).c_metadata();
+        command
+            .arg("--crate-name")
+            .arg(crate_name(runner.bcx, unit))
+            .arg("-C")
+            .arg(format!("metadata={metadata}"));
+    }
+    if library {
         command.arg("--crate-type").arg("lib");
     }
     // Enabled features reach `#[cfg(feature = "..")]` exactly as for rustc.
@@ -227,7 +291,7 @@ pub(crate) fn prepare(
     let package_name = unit.pkg.name();
     let exec = Arc::clone(exec);
     let compile = Work::new(move |state| {
-        for path in [&output, &raw] {
+        for path in replaced.iter().chain([&raw]) {
             match fs::remove_file(path) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -266,11 +330,13 @@ pub(crate) fn prepare(
             let name = super::descriptive_pkg_name(&package_name, &target, &mode);
             format!("could not compile {name}{errors}{warnings}")
         })?;
-        let metadata = fs::metadata(&output)?;
-        anyhow::ensure!(
-            metadata.is_file() && metadata.len() > 0,
-            "Sioxc did not produce a nonempty regular artifact"
-        );
+        for path in &artifacts {
+            let metadata = fs::metadata(path)?;
+            anyhow::ensure!(
+                metadata.is_file() && metadata.len() > 0,
+                "Sioxc did not produce a nonempty regular artifact"
+            );
+        }
         fingerprint::translate_dep_info(
             &raw,
             &encoded,
