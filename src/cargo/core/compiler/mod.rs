@@ -41,6 +41,7 @@ mod compilation;
 mod compile_kind;
 mod crate_type;
 mod custom_build;
+mod editor_packages;
 pub(crate) mod fingerprint;
 pub mod future_incompat;
 pub(crate) mod job_queue;

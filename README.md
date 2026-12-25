@@ -29,6 +29,10 @@ dependencies of its dependencies. An object is made for a library only when the 
 itself is built. Not supported: a library whose tests use a package that depends on that
 library.
 
+`check`, `build` and `test` also write `siox-packages.json` to the target directory: the
+compiled libraries and features of each package. The language server finds it there, so
+an editor needs no settings after the first `wafer check`.
+
 Refused with a reason: `run`/`install` (a Siox binary target is a hardware
 design object; simulate it through `wafer test` — `run` is planned), `bench`,
 `doc` (no Siox documentation generator yet), `rustc`/`rustdoc` (use

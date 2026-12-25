@@ -1117,6 +1117,86 @@ fn a_changed_library_rebuilds_what_depends_on_it_and_nothing_else() {
     );
 }
 
+/// The language server reads this file, so its form is a contract with it.
+#[test]
+#[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
+fn a_build_lists_the_libraries_of_each_package_for_editors() {
+    let library =
+        |name: &str| format!("module {name}; pub fn {name}() -> integer {{ return 1; }}\n");
+    let manifest = |dependencies: &str| {
+        package("app", "0.1.0", dependencies)
+            + "[dev-dependencies]\nprobe={path='../probe'}\n[features]\ndefault=['wide']\nwide=[]\n"
+    };
+    let project = Compiled::new(&[
+        (
+            "Wafer.toml",
+            "[workspace]\nmembers=['low','mid','probe','app']\nresolver='3'\n",
+        ),
+        ("low/Wafer.toml", &package("low", "0.1.0", "")),
+        ("low/src/lib.siox", &library("low")),
+        (
+            "mid/Wafer.toml",
+            &package("mid", "0.1.0", "low={path='../low'}"),
+        ),
+        ("mid/src/lib.siox", &library("mid")),
+        ("probe/Wafer.toml", &package("probe", "0.1.0", "")),
+        ("probe/src/lib.siox", &library("probe")),
+        (
+            "app/Wafer.toml",
+            &manifest("middle={path='../mid',package='mid'}"),
+        ),
+        (
+            "app/src/lib.siox",
+            "module app; use middle::mid; this is wrong\n",
+        ),
+    ]);
+    let root = project.0.path().canonicalize().unwrap();
+    let listed = |name: &str| {
+        let text = std::fs::read(root.join("target/siox-packages.json")).unwrap();
+        let mut file: serde_json::Value = serde_json::from_slice(&text).unwrap();
+        let packages = file["packages"].as_array_mut().unwrap();
+        let directory = root.join(name);
+        let mut found = packages
+            .iter_mut()
+            .filter(|p| p["directory"] == *directory.to_str().unwrap());
+        let package = found.next().unwrap_or_else(|| panic!("{name}")).take();
+        assert!(found.next().is_none());
+        package
+    };
+    let names = |package: &serde_json::Value| -> Vec<String> {
+        let libraries = package["libraries"].as_array().unwrap();
+        let name = |library: &serde_json::Value| {
+            let path = Path::new(library["path"].as_str().unwrap());
+            assert!(path.is_absolute() && path.is_file(), "{library}");
+            library["name"].as_str().unwrap().to_owned()
+        };
+        libraries.iter().map(name).collect()
+    };
+
+    // Also when the program itself is wrong, which is when an editor asks.
+    assert!(!project.output(&["check", "-p", "app"]).status.success());
+    let app = listed("app");
+    assert_eq!(names(&app), ["middle"]);
+    assert_eq!(app["cfg"][1], "feature=\"wide\"");
+    let directories = app["libraryDirectories"].as_array().unwrap();
+    assert!(Path::new(directories[0].as_str().unwrap()).is_dir());
+    // A dependency is a package too: a definition leads there.
+    assert_eq!(names(&listed("mid")), ["low"]);
+
+    // A check after a test keeps what only the tests use, and another package's list.
+    project.change("app/src/lib.siox", "module app; use middle::mid;\n");
+    project.compiles(&["test", "-p", "app"]);
+    assert_eq!(names(&listed("app")), ["middle", "probe"]);
+    project.compiles(&["check", "-p", "low"]);
+    project.compiles(&["check", "-p", "app"]);
+    assert_eq!(names(&listed("app")), ["middle", "probe"]);
+    // Until the manifest says otherwise.
+    project.change("app/src/lib.siox", "module app;\n");
+    project.change("app/Wafer.toml", &manifest(""));
+    project.compiles(&["check", "-p", "app"]);
+    assert_eq!(names(&listed("app")), [""; 0]);
+}
+
 #[test]
 #[ignore = "requires actual WAFER_TEST_SIOXC and WAFER_TEST_STD"]
 fn two_versions_of_a_library_are_in_one_program() {

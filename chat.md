@@ -1318,3 +1318,13 @@ locally as branch snapshot/siox-adapter-wip-20261210. Next compiler pieces
   `--features vendored-openssl`.
 - Checked: 190 library tests and 45 integration tests with `--include-ignored`, strict
   Clippy of the library, the binaries and two test files, and formatting.
+
+## 2026-12-25 — Bob: the libraries of each package for editors (`feat/editor-packages`)
+
+- `core/compiler/editor_packages.rs` writes `target/siox-packages.json` before a build
+  compiles anything; siox-lsp reads it (its branch `feat/wafer-packages`), so the form is
+  a contract with it. Packages that are not in a build keep what they had, and a check
+  keeps the `[dev-dependencies]` of an earlier test until the manifest changes.
+- `sioxc::libraries` is what `prepare` passes to Sioxc and what the file says.
+- Checked: 190 library tests and 46 integration tests with `--include-ignored`, strict Clippy
+  and formatting; and by hand Wafer, Sioxc and the server together.
